@@ -172,3 +172,63 @@ def delete_skill(skill_id):
     connection.close()
 
     return deleted
+
+
+def add_job(job_title, company, description):
+    """Save a job description to the database."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        INSERT INTO job_descriptions
+        (job_title, company, description)
+        VALUES (?, ?, ?)
+    """, (job_title, company, description))
+
+    connection.commit()
+
+    job_id = cursor.lastrowid
+
+    connection.close()
+
+    return job_id
+
+
+def get_all_jobs():
+    """Retrieve all saved job descriptions."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT *
+        FROM job_descriptions
+        ORDER BY date_added DESC
+    """)
+
+    jobs = [dict(row) for row in cursor.fetchall()]
+
+    connection.close()
+
+    return jobs
+
+
+def get_job_by_id(job_id):
+    """Retrieve a single job using its ID."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT *
+        FROM job_descriptions
+        WHERE id = ?
+    """, (job_id,))
+
+    job = cursor.fetchone()
+
+    connection.close()
+
+    return dict(job) if job else None
+
