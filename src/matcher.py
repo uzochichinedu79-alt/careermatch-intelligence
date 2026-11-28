@@ -36,13 +36,13 @@ def compare_skills(user_skills, required_skills):
     """Compare user skills with job requirements."""
 
     user_lookup = {
-        skill.strip().lower(): skill.strip()
+        skill.strip().casefold(): skill.strip()
         for skill in user_skills
         if isinstance(skill, str) and skill.strip()
     }
 
     required_lookup = {
-        skill.strip().lower(): skill.strip()
+        skill.strip().casefold(): skill.strip()
         for skill in required_skills
         if isinstance(skill, str) and skill.strip()
     }
@@ -54,7 +54,7 @@ def compare_skills(user_skills, required_skills):
     ]
 
     missing_skills = [
-        skill
+        required_lookup[skill]
         for skill in required_lookup
         if skill not in user_lookup
     ]
