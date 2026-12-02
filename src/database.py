@@ -1,36 +1,42 @@
 
+"""
+Database operations for the Explainable Job Match Analyzer.
+"""
+
 import sqlite3
 from pathlib import Path
 
-# Define the database location
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATABASE_PATH = BASE_DIR / "data" / "job_match_analyzer.db"
 
 
 def get_connection():
     """Create and return a database connection."""
+
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+
     connection = sqlite3.connect(DATABASE_PATH)
     connection.row_factory = sqlite3.Row
+
     return connection
 
 
 def create_tables():
-    """Create all required database tables."""
+    """Create all application database tables."""
 
     connection = get_connection()
     cursor = connection.cursor()
 
-    # 1. User skills
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS user_skills (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            skill_name TEXT NOT NULL UNIQUE,
-            proficiency TEXT NOT NULL DEFAULT 'Beginner',
+            skill_name TEXT UNIQUE NOT NULL,
+            proficiency TEXT DEFAULT 'Beginner',
             date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
 
-    # 2. Job descriptions
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS job_descriptions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -41,31 +47,25 @@ def create_tables():
         )
     """)
 
-    # 3. Job requirements
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS job_requirements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             job_id INTEGER NOT NULL,
             skill_name TEXT NOT NULL,
-            importance TEXT NOT NULL DEFAULT 'Preferred',
-            FOREIGN KEY (job_id)
-                REFERENCES job_descriptions(id)
-                ON DELETE CASCADE
+            importance TEXT DEFAULT 'Preferred',
+            FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
         )
     """)
 
-    # 4. Match results
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS match_results (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             job_id INTEGER NOT NULL,
-            match_score REAL NOT NULL,
+            match_score REAL,
             matched_skills TEXT,
             missing_skills TEXT,
             analysis_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (job_id)
-                REFERENCES job_descriptions(id)
-                ON DELETE CASCADE
+            FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
         )
     """)
 
@@ -74,7 +74,7 @@ def create_tables():
 
 
 def get_tables():
-    """Return all tables in the database."""
+    """Return the names of all database tables."""
 
     connection = get_connection()
     cursor = connection.cursor()
@@ -83,7 +83,6 @@ def get_tables():
         SELECT name
         FROM sqlite_master
         WHERE type = 'table'
-        AND name NOT LIKE 'sqlite_%'
         ORDER BY name
     """)
 
@@ -95,7 +94,7 @@ def get_tables():
 
 
 def add_skill(skill_name, proficiency="Beginner"):
-    """Add a skill to the user's profile."""
+    """Add a new skill to the user's profile."""
 
     connection = get_connection()
     cursor = connection.cursor()
@@ -106,7 +105,7 @@ def add_skill(skill_name, proficiency="Beginner"):
             INSERT INTO user_skills (skill_name, proficiency)
             VALUES (?, ?)
             """,
-            (skill_name, proficiency)
+            (skill_name, proficiency),
         )
 
         connection.commit()
@@ -126,7 +125,8 @@ def get_user_skills():
     cursor = connection.cursor()
 
     cursor.execute("""
-        SELECT * FROM user_skills
+        SELECT *
+        FROM user_skills
         ORDER BY skill_name
     """)
 
@@ -138,22 +138,29 @@ def get_user_skills():
 
 
 def update_skill(skill_id, skill_name, proficiency):
-    """Update an existing skill."""
+    """Update an existing user skill."""
 
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute("""
-        UPDATE user_skills
-        SET skill_name = ?, proficiency = ?
-        WHERE id = ?
-    """, (skill_name, proficiency, skill_id))
+    try:
+        cursor.execute(
+            """
+            UPDATE user_skills
+            SET skill_name = ?, proficiency = ?
+            WHERE id = ?
+            """,
+            (skill_name, proficiency, skill_id),
+        )
 
-    connection.commit()
-    updated = cursor.rowcount > 0
-    connection.close()
+        connection.commit()
+        return cursor.rowcount > 0
 
-    return updated
+    except sqlite3.IntegrityError:
+        return False
+
+    finally:
+        connection.close()
 
 
 def delete_skill(skill_id):
@@ -162,34 +169,36 @@ def delete_skill(skill_id):
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute("""
-        DELETE FROM user_skills
-        WHERE id = ?
-    """, (skill_id,))
+    cursor.execute(
+        "DELETE FROM user_skills WHERE id = ?",
+        (skill_id,),
+    )
 
     connection.commit()
-    deleted = cursor.rowcount > 0
+    success = cursor.rowcount > 0
+
     connection.close()
 
-    return deleted
+    return success
 
 
 def add_job(job_title, company, description):
-    """Save a job description to the database."""
+    """Save a job description and return its database ID."""
 
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute("""
-        INSERT INTO job_descriptions
-        (job_title, company, description)
+    cursor.execute(
+        """
+        INSERT INTO job_descriptions (job_title, company, description)
         VALUES (?, ?, ?)
-    """, (job_title, company, description))
-
-    connection.commit()
+        """,
+        (job_title, company, description),
+    )
 
     job_id = cursor.lastrowid
 
+    connection.commit()
     connection.close()
 
     return job_id
@@ -215,16 +224,15 @@ def get_all_jobs():
 
 
 def get_job_by_id(job_id):
-    """Retrieve a single job using its ID."""
+    """Retrieve one job description by its ID."""
 
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute("""
-        SELECT *
-        FROM job_descriptions
-        WHERE id = ?
-    """, (job_id,))
+    cursor.execute(
+        "SELECT * FROM job_descriptions WHERE id = ?",
+        (job_id,),
+    )
 
     job = cursor.fetchone()
 
@@ -232,3 +240,52 @@ def get_job_by_id(job_id):
 
     return dict(job) if job else None
 
+
+def save_job_requirements(job_id, skills):
+    """Save extracted skills as requirements for a specific job."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        for skill in skills:
+            cursor.execute(
+                """
+                INSERT INTO job_requirements (job_id, skill_name)
+                VALUES (?, ?)
+                """,
+                (job_id, skill),
+            )
+
+        connection.commit()
+        return True
+
+    except sqlite3.Error:
+        connection.rollback()
+        return False
+
+    finally:
+        connection.close()
+
+
+def get_job_requirements(job_id):
+    """Retrieve all saved requirements for a specific job."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute(
+        """
+        SELECT skill_name, importance
+        FROM job_requirements
+        WHERE job_id = ?
+        ORDER BY skill_name
+        """,
+        (job_id,),
+    )
+
+    requirements = [dict(row) for row in cursor.fetchall()]
+
+    connection.close()
+
+    return requirements
