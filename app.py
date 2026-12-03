@@ -11,10 +11,12 @@ from src.database import (
     get_all_jobs,
     save_job_requirements,
     get_job_requirements,
+    save_match_result,
+    get_match_history,
 )
 
 from src.skills_extractor import extract_all_skills
-from src.recommendations import generate_full_report
+from src.recommendations import generate_full_report, get_match_label
 
 st.set_page_config(
     page_title="Explainable Job Match Analyzer",
@@ -319,7 +321,7 @@ elif page == "Analyze a Job":
                 "Add skills under My Skills before matching a job."
             )
 
-        # GENERATE MATCH REPORT
+        # GENERATE AND SAVE MATCH REPORT
         st.divider()
         st.subheader("Skills Comparison")
 
@@ -337,10 +339,24 @@ elif page == "Analyze a Job":
                     required_skills,
                 )
 
+                saved_result_id = save_match_result(
+                    selected_job_id,
+                    report,
+                )
+
                 st.session_state["comparison_result"] = {
                     "job_id": selected_job_id,
                     "report": report,
+                    "saved_result_id": saved_result_id,
                 }
+
+                if saved_result_id:
+                    st.success("Match report saved to your history!")
+                else:
+                    st.warning(
+                        "Match report generated, but could not be "
+                        "saved to history."
+                    )
 
         comparison_result = st.session_state.get("comparison_result")
 
@@ -396,4 +412,113 @@ elif page == "Analyze a Job":
 # MATCH HISTORY PAGE
 elif page == "Match History":
     st.title("Match History")
-    st.info("Your previous job analyses will appear here.")
+
+    st.write("Review your previously saved job match analyses.")
+
+    st.divider()
+
+    history = get_match_history()
+
+    if history:
+        # CALCULATE HISTORY STATISTICS
+        scores = [
+            result["match_score"]
+            for result in history
+        ]
+
+        total_analyses = len(history)
+        average_score = sum(scores) / total_analyses
+        highest_score = max(scores)
+        strong_matches = sum(
+            1 for score in scores if score >= 80
+        )
+
+        st.subheader("Your Matching Statistics")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        with col1:
+            st.metric(
+                "Total Analyses",
+                total_analyses,
+            )
+
+        with col2:
+            st.metric(
+                "Average Match Score",
+                f"{average_score:.1f}%",
+            )
+
+        with col3:
+            st.metric(
+                "Highest Match Score",
+                f"{highest_score:.1f}%",
+            )
+
+        with col4:
+            st.metric(
+                "Strong Matches",
+                strong_matches,
+            )
+
+        st.divider()
+        st.subheader("Saved Analyses")
+
+        for result in history:
+            job_title = result["job_title"]
+            company = result["company"] or "Company not provided"
+            score = result["match_score"]
+            match_label = get_match_label(score)
+
+            with st.expander(
+                f"{job_title} at {company} — {score:.1f}% Match"
+            ):
+                st.write(
+                    f"**Analysis date:** {result['analysis_date']}"
+                )
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    st.metric(
+                        "Match Score",
+                        f"{score:.1f}%",
+                    )
+
+                with col2:
+                    st.metric(
+                        "Match Category",
+                        match_label,
+                    )
+
+                st.progress(
+                    min(max(score / 100, 0.0), 1.0)
+                )
+
+                st.divider()
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    st.markdown("**Matched Skills**")
+
+                    if result["matched_skills"]:
+                        for skill in result["matched_skills"]:
+                            st.success(skill)
+                    else:
+                        st.info("No matching skills found.")
+
+                with col2:
+                    st.markdown("**Missing Skills**")
+
+                    if result["missing_skills"]:
+                        for skill in result["missing_skills"]:
+                            st.warning(skill)
+                    else:
+                        st.success("No missing skills!")
+
+    else:
+        st.info(
+            "You haven't saved any match analyses yet. "
+            "Analyze a job to start building your history."
+        )
