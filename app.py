@@ -1,5 +1,8 @@
 
 import streamlit as st
+import csv
+import io
+import pandas as pd
 
 from src.database import (
     create_tables,
@@ -318,7 +321,7 @@ elif page == "Analyze a Job":
             user_skill_names = []
             st.warning(
                 "Your skills profile is empty. "
-                "Add skills under My Skills before matching a job."
+                "Add skills under My Skills before matching."
             )
 
         # GENERATE AND SAVE MATCH REPORT
@@ -461,61 +464,234 @@ elif page == "Match History":
                 strong_matches,
             )
 
+        # MATCH CATEGORY SUMMARY DASHBOARD
+        st.divider()
+        st.subheader("Match Category Summary")
+
+        match_categories = [
+            "Strong Match",
+            "Good Match",
+            "Partial Match",
+            "Low Match",
+        ]
+
+        category_counts = {
+            category: sum(
+                1
+                for result in history
+                if get_match_label(result["match_score"]) == category
+            )
+            for category in match_categories
+        }
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        with col1:
+            st.metric(
+                "Strong Matches",
+                category_counts["Strong Match"],
+            )
+
+        with col2:
+            st.metric(
+                "Good Matches",
+                category_counts["Good Match"],
+            )
+
+        with col3:
+            st.metric(
+                "Partial Matches",
+                category_counts["Partial Match"],
+            )
+
+        with col4:
+            st.metric(
+                "Low Matches",
+                category_counts["Low Match"],
+            )
+
+        chart_data = pd.DataFrame({
+            "Match Category": match_categories,
+            "Number of Analyses": [
+                category_counts[category]
+                for category in match_categories
+            ],
+        })
+
+        st.bar_chart(
+            chart_data,
+            x="Match Category",
+            y="Number of Analyses",
+        )
+
+        st.caption(
+            "This chart shows the distribution of all your saved "
+            "match analyses by category."
+        )
+
         st.divider()
         st.subheader("Saved Analyses")
 
-        for result in history:
-            job_title = result["job_title"]
-            company = result["company"] or "Company not provided"
-            score = result["match_score"]
-            match_label = get_match_label(score)
+        # SEARCH MATCH HISTORY
+        search_query = st.text_input(
+            "Search by Job Title or Company",
+            placeholder="Enter a job title or company name...",
+        ).strip().lower()
 
-            with st.expander(
-                f"{job_title} at {company} — {score:.1f}% Match"
-            ):
-                st.write(
-                    f"**Analysis date:** {result['analysis_date']}"
-                )
+        searched_history = [
+            result
+            for result in history
+            if (
+                search_query in (result["job_title"] or "").lower()
+                or search_query in (result["company"] or "").lower()
+            )
+        ]
 
-                col1, col2 = st.columns(2)
+        # FILTER MATCH HISTORY BY CATEGORY
+        selected_category = st.selectbox(
+            "Filter by Match Category",
+            ["All Matches"] + match_categories,
+        )
 
-                with col1:
-                    st.metric(
-                        "Match Score",
-                        f"{score:.1f}%",
+        filtered_history = [
+            result
+            for result in searched_history
+            if (
+                selected_category == "All Matches"
+                or get_match_label(result["match_score"]) == selected_category
+            )
+        ]
+
+        # SORT MATCH HISTORY
+        sort_option = st.selectbox(
+            "Sort Analyses By",
+            [
+                "Newest First",
+                "Oldest First",
+                "Highest Match Score",
+                "Lowest Match Score",
+            ],
+        )
+
+        if sort_option == "Newest First":
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["analysis_date"] or "",
+                reverse=True,
+            )
+
+        elif sort_option == "Oldest First":
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["analysis_date"] or "",
+            )
+
+        elif sort_option == "Highest Match Score":
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["match_score"],
+                reverse=True,
+            )
+
+        else:
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["match_score"],
+            )
+
+        # EXPORT MATCH HISTORY TO CSV
+        if sorted_history:
+            csv_buffer = io.StringIO()
+
+            csv_writer = csv.writer(csv_buffer)
+
+            csv_writer.writerow([
+                "Job Title",
+                "Company",
+                "Analysis Date",
+                "Match Score",
+                "Match Category",
+                "Matched Skills",
+                "Missing Skills",
+            ])
+
+            for result in sorted_history:
+                csv_writer.writerow([
+                    result["job_title"],
+                    result["company"] or "Company not provided",
+                    result["analysis_date"],
+                    result["match_score"],
+                    get_match_label(result["match_score"]),
+                    ", ".join(result["matched_skills"] or []),
+                    ", ".join(result["missing_skills"] or []),
+                ])
+
+            st.download_button(
+                label="📥 Download Visible Results as CSV",
+                data=csv_buffer.getvalue(),
+                file_name="job_match_history.csv",
+                mime="text/csv",
+            )
+
+        # DISPLAY MATCH HISTORY
+        if sorted_history:
+            for result in sorted_history:
+                job_title = result["job_title"]
+                company = result["company"] or "Company not provided"
+                score = result["match_score"]
+                match_label = get_match_label(score)
+
+                with st.expander(
+                    f"{job_title} at {company} — {score:.1f}% Match"
+                ):
+                    st.write(
+                        f"**Analysis date:** {result['analysis_date']}"
                     )
 
-                with col2:
-                    st.metric(
-                        "Match Category",
-                        match_label,
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        st.metric(
+                            "Match Score",
+                            f"{score:.1f}%",
+                        )
+
+                    with col2:
+                        st.metric(
+                            "Match Category",
+                            match_label,
+                        )
+
+                    st.progress(
+                        min(max(score / 100, 0.0), 1.0)
                     )
 
-                st.progress(
-                    min(max(score / 100, 0.0), 1.0)
-                )
+                    st.divider()
 
-                st.divider()
+                    col1, col2 = st.columns(2)
 
-                col1, col2 = st.columns(2)
+                    with col1:
+                        st.markdown("**Matched Skills**")
 
-                with col1:
-                    st.markdown("**Matched Skills**")
+                        if result["matched_skills"]:
+                            for skill in result["matched_skills"]:
+                                st.success(skill)
+                        else:
+                            st.info("No matching skills found.")
 
-                    if result["matched_skills"]:
-                        for skill in result["matched_skills"]:
-                            st.success(skill)
-                    else:
-                        st.info("No matching skills found.")
+                    with col2:
+                        st.markdown("**Missing Skills**")
 
-                with col2:
-                    st.markdown("**Missing Skills**")
+                        if result["missing_skills"]:
+                            for skill in result["missing_skills"]:
+                                st.warning(skill)
+                        else:
+                            st.success("No missing skills!")
 
-                    if result["missing_skills"]:
-                        for skill in result["missing_skills"]:
-                            st.warning(skill)
-                    else:
-                        st.success("No missing skills!")
+        else:
+            st.info(
+                "No saved analyses match your search and filter settings."
+            )
 
     else:
         st.info(
