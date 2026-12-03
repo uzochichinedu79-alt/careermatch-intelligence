@@ -13,6 +13,7 @@ from src.database import (
     delete_skill,
     add_job,
     get_all_jobs,
+    search_jobs,
     save_job_requirements,
     get_job_requirements,
     save_match_result,
@@ -277,163 +278,227 @@ elif page == "Analyze a Job":
                         "could not be saved."
                     )
 
-    # DISPLAY SAVED JOBS
+    # DISPLAY AND FILTER SAVED JOBS
     st.divider()
     st.subheader("Your Saved Jobs")
 
-    saved_jobs = get_all_jobs()
+    st.text_input(
+        "Search Saved Jobs",
+        placeholder="Search by job title, company, or description...",
+        key="saved_jobs_search",
+    )
 
-    if saved_jobs:
+    all_saved_jobs = get_all_jobs()
 
-        job_options = {
-            (
-                f"{job['job_title']} - "
-                f"{job['company'] or 'Company not provided'} "
-                f"(ID: {job['id']})"
-            ): job["id"]
-            for job in saved_jobs
-        }
+    if all_saved_jobs:
 
-        selected_job_label = st.selectbox(
-            "Select a job to analyze",
-            list(job_options.keys()),
+        company_options = sorted({
+            job["company"].strip()
+            for job in all_saved_jobs
+            if job["company"] and job["company"].strip()
+        })
+
+        title_options = sorted({
+            job["job_title"].strip()
+            for job in all_saved_jobs
+            if job["job_title"] and job["job_title"].strip()
+        })
+
+        filter_col1, filter_col2 = st.columns(2)
+
+        with filter_col1:
+            selected_company = st.selectbox(
+                "Filter by Company",
+                ["All Companies"] + company_options,
+            )
+
+        with filter_col2:
+            selected_title = st.selectbox(
+                "Filter by Job Title",
+                ["All Job Titles"] + title_options,
+            )
+
+        search_term = st.session_state.get(
+            "saved_jobs_search",
+            "",
+        ).strip()
+
+        filtered_jobs = search_jobs(search_term)
+
+        if selected_company != "All Companies":
+            filtered_jobs = [
+                job for job in filtered_jobs
+                if job["company"] == selected_company
+            ]
+
+        if selected_title != "All Job Titles":
+            filtered_jobs = [
+                job for job in filtered_jobs
+                if job["job_title"] == selected_title
+            ]
+
+        st.caption(
+            f"Showing {len(filtered_jobs)} of "
+            f"{len(all_saved_jobs)} saved job(s)."
         )
 
-        selected_job_id = job_options[selected_job_label]
+        if filtered_jobs:
 
-        job_requirements = get_job_requirements(selected_job_id)
+            job_options = {
+                (
+                    f"{job['job_title']} - "
+                    f"{job['company'] or 'Company not provided'} "
+                    f"(ID: {job['id']})"
+                ): job["id"]
+                for job in filtered_jobs
+            }
 
-        st.subheader("Selected Job Requirements")
-
-        if job_requirements:
-            required_skills = [
-                item["skill_name"]
-                for item in job_requirements
-            ]
-
-            st.write(", ".join(required_skills))
-
-            st.metric(
-                "Total Required Skills",
-                len(required_skills),
-            )
-        else:
-            required_skills = []
-            st.warning("No extracted requirements found for this job.")
-
-        st.divider()
-
-        # RETRIEVE PERSONAL SKILLS
-        st.subheader("Your Personal Skills Profile")
-
-        user_skills = get_user_skills()
-
-        if user_skills:
-            user_skill_names = [
-                skill["skill_name"]
-                for skill in user_skills
-            ]
-
-            st.write(", ".join(user_skill_names))
-
-            st.metric(
-                "Total Skills in Your Profile",
-                len(user_skill_names),
-            )
-        else:
-            user_skill_names = []
-            st.warning(
-                "Your skills profile is empty. "
-                "Add skills under My Skills before matching."
+            selected_job_label = st.selectbox(
+                "Select a job to analyze",
+                list(job_options.keys()),
             )
 
-        # GENERATE AND SAVE MATCH REPORT
-        st.divider()
-        st.subheader("Skills Comparison")
+            selected_job_id = job_options[selected_job_label]
 
-        if st.button("Analyze My Job Match", type="primary"):
+            job_requirements = get_job_requirements(selected_job_id)
 
-            if not user_skill_names:
-                st.warning("Add skills to your profile before matching.")
+            st.subheader("Selected Job Requirements")
 
-            elif not required_skills:
-                st.warning("This job has no saved requirements to compare.")
+            if job_requirements:
+                required_skills = [
+                    item["skill_name"]
+                    for item in job_requirements
+                ]
 
+                st.write(", ".join(required_skills))
+
+                st.metric(
+                    "Total Required Skills",
+                    len(required_skills),
+                )
             else:
-                report = generate_full_report(
-                    user_skill_names,
-                    required_skills,
+                required_skills = []
+                st.warning("No extracted requirements found for this job.")
+
+            st.divider()
+
+            # RETRIEVE PERSONAL SKILLS
+            st.subheader("Your Personal Skills Profile")
+
+            user_skills = get_user_skills()
+
+            if user_skills:
+                user_skill_names = [
+                    skill["skill_name"]
+                    for skill in user_skills
+                ]
+
+                st.write(", ".join(user_skill_names))
+
+                st.metric(
+                    "Total Skills in Your Profile",
+                    len(user_skill_names),
+                )
+            else:
+                user_skill_names = []
+                st.warning(
+                    "Your skills profile is empty. "
+                    "Add skills under My Skills before matching."
                 )
 
-                saved_result_id = save_match_result(
-                    selected_job_id,
-                    report,
-                )
+            # GENERATE AND SAVE MATCH REPORT
+            st.divider()
+            st.subheader("Skills Comparison")
 
-                st.session_state["comparison_result"] = {
-                    "job_id": selected_job_id,
-                    "report": report,
-                    "saved_result_id": saved_result_id,
-                }
+            if st.button("Analyze My Job Match", type="primary"):
 
-                if saved_result_id:
-                    st.success("Match report saved to your history!")
+                if not user_skill_names:
+                    st.warning("Add skills to your profile before matching.")
+
+                elif not required_skills:
+                    st.warning("This job has no saved requirements to compare.")
+
                 else:
-                    st.warning(
-                        "Match report generated, but could not be "
-                        "saved to history."
+                    report = generate_full_report(
+                        user_skill_names,
+                        required_skills,
                     )
 
-        comparison_result = st.session_state.get("comparison_result")
+                    saved_result_id = save_match_result(
+                        selected_job_id,
+                        report,
+                    )
 
-        if (
-            comparison_result
-            and comparison_result["job_id"] == selected_job_id
-        ):
-            report = comparison_result["report"]
+                    st.session_state["comparison_result"] = {
+                        "job_id": selected_job_id,
+                        "report": report,
+                        "saved_result_id": saved_result_id,
+                    }
 
-            st.divider()
-            st.subheader("Your Job Match Report")
+                    if saved_result_id:
+                        st.success("Match report saved to your history!")
+                    else:
+                        st.warning(
+                            "Match report generated, but could not be "
+                            "saved to history."
+                        )
 
-            col1, col2 = st.columns(2)
+            comparison_result = st.session_state.get("comparison_result")
 
-            with col1:
-                st.metric(
-                    "Match Score",
-                    f"{report['match_score']}%",
+            if (
+                comparison_result
+                and comparison_result["job_id"] == selected_job_id
+            ):
+                report = comparison_result["report"]
+
+                st.divider()
+                st.subheader("Your Job Match Report")
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    st.metric(
+                        "Match Score",
+                        f"{report['match_score']}%",
+                    )
+
+                with col2:
+                    st.metric(
+                        "Match Category",
+                        report["match_label"],
+                    )
+
+                st.progress(
+                    min(report["match_score"] / 100, 1.0)
                 )
 
-            with col2:
-                st.metric(
-                    "Match Category",
-                    report["match_label"],
-                )
+                st.divider()
 
-            st.progress(
-                min(report["match_score"] / 100, 1.0)
-            )
+                col1, col2 = st.columns(2)
 
-            st.divider()
+                with col1:
+                    st.markdown("**Matched Skills**")
 
-            col1, col2 = st.columns(2)
+                    if report["matched_skills"]:
+                        for skill in report["matched_skills"]:
+                            st.success(skill)
+                    else:
+                        st.info("No matching skills found.")
 
-            with col1:
-                st.markdown("**Matched Skills**")
+                with col2:
+                    st.markdown("**Missing Skills**")
 
-                if report["matched_skills"]:
-                    for skill in report["matched_skills"]:
-                        st.success(skill)
-                else:
-                    st.info("No matching skills found.")
+                    if report["missing_skills"]:
+                        for skill in report["missing_skills"]:
+                            st.warning(skill)
+                    else:
+                        st.success("No missing skills!")
 
-            with col2:
-                st.markdown("**Missing Skills**")
+        else:
+            st.info("No saved jobs match your search and filter settings.")
 
-                if report["missing_skills"]:
-                    for skill in report["missing_skills"]:
-                        st.warning(skill)
-                else:
-                    st.success("No missing skills!")
+    else:
+        st.info("You haven't saved any jobs yet.")
 
 
 # MATCH HISTORY PAGE

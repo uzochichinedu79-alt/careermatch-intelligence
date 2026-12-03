@@ -224,6 +224,42 @@ def get_all_jobs():
     return jobs
 
 
+def search_jobs(search_term):
+    """Search saved jobs by title, company, or description."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        search_term = str(search_term).strip()
+
+        if not search_term:
+            cursor.execute("""
+                SELECT *
+                FROM job_descriptions
+                ORDER BY date_added DESC
+            """)
+        else:
+            search_pattern = f"%{search_term}%"
+
+            cursor.execute(
+                """
+                SELECT *
+                FROM job_descriptions
+                WHERE job_title LIKE ?
+                   OR company LIKE ?
+                   OR description LIKE ?
+                ORDER BY date_added DESC
+                """,
+                (search_pattern, search_pattern, search_pattern),
+            )
+
+        return [dict(row) for row in cursor.fetchall()]
+
+    finally:
+        connection.close()
+
+
 def get_job_by_id(job_id):
     """Retrieve one job description by its ID."""
 
@@ -240,6 +276,122 @@ def get_job_by_id(job_id):
     connection.close()
 
     return dict(job) if job else None
+
+
+def update_job(job_id, job_title, company, description):
+    """Update the title, company, and description of a saved job."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE job_descriptions
+            SET job_title = ?, company = ?, description = ?
+            WHERE id = ?
+            """,
+            (job_title, company, description, job_id),
+        )
+
+        connection.commit()
+        return cursor.rowcount > 0
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def update_job_with_requirements(
+    job_id,
+    job_title,
+    company,
+    description,
+    skills,
+):
+    """
+    Update a job and replace its extracted requirements
+    in a single database transaction.
+    """
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE job_descriptions
+            SET job_title = ?, company = ?, description = ?
+            WHERE id = ?
+            """,
+            (job_title, company, description, job_id),
+        )
+
+        if cursor.rowcount == 0:
+            connection.rollback()
+            return False
+
+        cursor.execute(
+            "DELETE FROM job_requirements WHERE job_id = ?",
+            (job_id,),
+        )
+
+        for skill in skills:
+            cursor.execute(
+                """
+                INSERT INTO job_requirements (job_id, skill_name)
+                VALUES (?, ?)
+                """,
+                (job_id, skill),
+            )
+
+        connection.commit()
+        return True
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def delete_job(job_id):
+    """Delete a job and all records associated with it."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            "DELETE FROM match_results WHERE job_id = ?",
+            (job_id,),
+        )
+
+        cursor.execute(
+            "DELETE FROM job_requirements WHERE job_id = ?",
+            (job_id,),
+        )
+
+        cursor.execute(
+            "DELETE FROM job_descriptions WHERE id = ?",
+            (job_id,),
+        )
+
+        deleted = cursor.rowcount > 0
+
+        connection.commit()
+        return deleted
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 
 def save_job_requirements(job_id, skills):
