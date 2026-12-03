@@ -8,11 +8,13 @@ from src.database import (
     update_skill,
     delete_skill,
     add_job,
+    get_all_jobs,
     save_job_requirements,
     get_job_requirements,
 )
 
 from src.skills_extractor import extract_all_skills
+from src.recommendations import generate_full_report
 
 st.set_page_config(
     page_title="Explainable Job Match Analyzer",
@@ -185,11 +187,11 @@ elif page == "Analyze a Job":
     st.title("Analyze a Job")
 
     st.write(
-        "Enter a job vacancy to identify and save its required skills."
+        "Save job vacancies and compare their requirements with your skills."
     )
 
     st.divider()
-    st.subheader("Job Details")
+    st.subheader("Add a New Job")
 
     with st.form("job_analysis_form"):
 
@@ -236,14 +238,6 @@ elif page == "Analyze a Job":
                     extracted_skills["all_skills"],
                 )
 
-                st.session_state["job_preview"] = {
-                    "job_id": job_id,
-                    "job_title": job_title.strip(),
-                    "company": company.strip(),
-                    "description": job_description.strip(),
-                    "extracted_skills": extracted_skills,
-                }
-
                 if requirements_saved:
                     st.success(
                         f"Job and requirements saved successfully! "
@@ -255,47 +249,149 @@ elif page == "Analyze a Job":
                         "could not be saved."
                     )
 
-    if "job_preview" in st.session_state:
-        st.divider()
-        st.subheader("Job Analysis Results")
+    # DISPLAY SAVED JOBS
+    st.divider()
+    st.subheader("Your Saved Jobs")
 
-        preview = st.session_state["job_preview"]
+    saved_jobs = get_all_jobs()
 
-        st.write(f"**Job ID:** {preview['job_id']}")
-        st.write(f"**Job Title:** {preview['job_title']}")
-        st.write(
-            f"**Company:** {preview['company'] or 'Not provided'}"
+    if saved_jobs:
+
+        job_options = {
+            (
+                f"{job['job_title']} - "
+                f"{job['company'] or 'Company not provided'} "
+                f"(ID: {job['id']})"
+            ): job["id"]
+            for job in saved_jobs
+        }
+
+        selected_job_label = st.selectbox(
+            "Select a job to analyze",
+            list(job_options.keys()),
         )
 
-        requirements = get_job_requirements(preview["job_id"])
+        selected_job_id = job_options[selected_job_label]
 
-        st.subheader("Saved Job Requirements")
+        job_requirements = get_job_requirements(selected_job_id)
 
-        if requirements:
-            technical = [
-                skill["skill_name"]
-                for skill in requirements
-                if skill["skill_name"] in
-                preview["extracted_skills"]["technical_skills"]
+        st.subheader("Selected Job Requirements")
+
+        if job_requirements:
+            required_skills = [
+                item["skill_name"]
+                for item in job_requirements
             ]
 
-            soft = [
-                skill["skill_name"]
-                for skill in requirements
-                if skill["skill_name"] in
-                preview["extracted_skills"]["soft_skills"]
-            ]
+            st.write(", ".join(required_skills))
 
-            st.write("**Technical Skills**")
-            st.write(", ".join(technical) if technical else "None detected")
-
-            st.write("**Soft Skills**")
-            st.write(", ".join(soft) if soft else "None detected")
-
-            st.metric("Total Saved Requirements", len(requirements))
-
+            st.metric(
+                "Total Required Skills",
+                len(required_skills),
+            )
         else:
-            st.info("No requirements have been saved for this job.")
+            required_skills = []
+            st.warning("No extracted requirements found for this job.")
+
+        st.divider()
+
+        # RETRIEVE PERSONAL SKILLS
+        st.subheader("Your Personal Skills Profile")
+
+        user_skills = get_user_skills()
+
+        if user_skills:
+            user_skill_names = [
+                skill["skill_name"]
+                for skill in user_skills
+            ]
+
+            st.write(", ".join(user_skill_names))
+
+            st.metric(
+                "Total Skills in Your Profile",
+                len(user_skill_names),
+            )
+        else:
+            user_skill_names = []
+            st.warning(
+                "Your skills profile is empty. "
+                "Add skills under My Skills before matching a job."
+            )
+
+        # GENERATE MATCH REPORT
+        st.divider()
+        st.subheader("Skills Comparison")
+
+        if st.button("Analyze My Job Match", type="primary"):
+
+            if not user_skill_names:
+                st.warning("Add skills to your profile before matching.")
+
+            elif not required_skills:
+                st.warning("This job has no saved requirements to compare.")
+
+            else:
+                report = generate_full_report(
+                    user_skill_names,
+                    required_skills,
+                )
+
+                st.session_state["comparison_result"] = {
+                    "job_id": selected_job_id,
+                    "report": report,
+                }
+
+        comparison_result = st.session_state.get("comparison_result")
+
+        if (
+            comparison_result
+            and comparison_result["job_id"] == selected_job_id
+        ):
+            report = comparison_result["report"]
+
+            st.divider()
+            st.subheader("Your Job Match Report")
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.metric(
+                    "Match Score",
+                    f"{report['match_score']}%",
+                )
+
+            with col2:
+                st.metric(
+                    "Match Category",
+                    report["match_label"],
+                )
+
+            st.progress(
+                min(report["match_score"] / 100, 1.0)
+            )
+
+            st.divider()
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.markdown("**Matched Skills**")
+
+                if report["matched_skills"]:
+                    for skill in report["matched_skills"]:
+                        st.success(skill)
+                else:
+                    st.info("No matching skills found.")
+
+            with col2:
+                st.markdown("**Missing Skills**")
+
+                if report["missing_skills"]:
+                    for skill in report["missing_skills"]:
+                        st.warning(skill)
+                else:
+                    st.success("No missing skills!")
 
 # MATCH HISTORY PAGE
 elif page == "Match History":
