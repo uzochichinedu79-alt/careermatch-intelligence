@@ -3,6 +3,7 @@ import streamlit as st
 import csv
 import io
 import pandas as pd
+from datetime import datetime, timedelta
 
 from src.database import (
     create_tables,
@@ -16,6 +17,7 @@ from src.database import (
     get_job_requirements,
     save_match_result,
     get_match_history,
+    delete_all_match_history,
 )
 
 from src.skills_extractor import extract_all_skills
@@ -29,6 +31,24 @@ st.set_page_config(
 
 create_tables()
 
+
+# HELPER FUNCTION: PARSE ANALYSIS DATE
+def parse_analysis_date(date_value):
+    """Convert a saved analysis date into a date object."""
+
+    if not date_value:
+        return None
+
+    try:
+        parsed_date = datetime.fromisoformat(
+            str(date_value).replace("Z", "+00:00")
+        )
+        return parsed_date.date()
+
+    except (ValueError, TypeError):
+        return None
+
+
 # SIDEBAR NAVIGATION
 st.sidebar.title("Navigation")
 
@@ -41,6 +61,7 @@ page = st.sidebar.radio(
         "Match History",
     ],
 )
+
 
 # HOME PAGE
 if page == "Home":
@@ -75,6 +96,7 @@ if page == "Home":
 
     st.divider()
     st.info("Get started by building your personal skills profile.")
+
 
 # MY SKILLS PAGE
 elif page == "My Skills":
@@ -186,6 +208,7 @@ elif page == "My Skills":
 
     else:
         st.info("You haven't added any skills yet.")
+
 
 # ANALYZE A JOB PAGE
 elif page == "Analyze a Job":
@@ -412,6 +435,7 @@ elif page == "Analyze a Job":
                 else:
                     st.success("No missing skills!")
 
+
 # MATCH HISTORY PAGE
 elif page == "Match History":
     st.title("Match History")
@@ -529,6 +553,99 @@ elif page == "Match History":
             "match analyses by category."
         )
 
+        # MATCH SCORE DISTRIBUTION CHART
+        st.divider()
+        st.subheader("Match Score Distribution")
+
+        score_ranges = [
+            "0–19%",
+            "20–39%",
+            "40–59%",
+            "60–79%",
+            "80–100%",
+        ]
+
+        score_distribution = {
+            "0–19%": sum(
+                1 for score in scores if 0 <= score < 20
+            ),
+            "20–39%": sum(
+                1 for score in scores if 20 <= score < 40
+            ),
+            "40–59%": sum(
+                1 for score in scores if 40 <= score < 60
+            ),
+            "60–79%": sum(
+                1 for score in scores if 60 <= score < 80
+            ),
+            "80–100%": sum(
+                1 for score in scores if 80 <= score <= 100
+            ),
+        }
+
+        distribution_data = pd.DataFrame({
+            "Score Range": score_ranges,
+            "Number of Analyses": [
+                score_distribution[score_range]
+                for score_range in score_ranges
+            ],
+        })
+
+        st.bar_chart(
+            distribution_data,
+            x="Score Range",
+            y="Number of Analyses",
+        )
+
+        st.caption(
+            "This chart shows how all your saved match analyses "
+            "are distributed across match score ranges."
+        )
+
+        # MATCH SCORE INSIGHTS
+        st.divider()
+        st.subheader("Match Score Insights")
+
+        job_readiness_matches = sum(
+            1 for score in scores if score >= 60
+        )
+
+        low_matches = sum(
+            1 for score in scores if score < 40
+        )
+
+        success_rate = (
+            job_readiness_matches / total_analyses
+        ) * 100
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric(
+                "Job Readiness Matches",
+                job_readiness_matches,
+                help="Analyses with a match score of 60% or higher.",
+            )
+
+        with col2:
+            st.metric(
+                "Low Matches",
+                low_matches,
+                help="Analyses with a match score below 40%.",
+            )
+
+        with col3:
+            st.metric(
+                "Success Rate",
+                f"{success_rate:.1f}%",
+                help="Percentage of analyses scoring 60% or higher.",
+            )
+
+        st.caption(
+            "These insights are calculated using all your saved "
+            "analyses, regardless of the filters below."
+        )
+
         st.divider()
         st.subheader("Saved Analyses")
 
@@ -561,6 +678,60 @@ elif page == "Match History":
                 or get_match_label(result["match_score"]) == selected_category
             )
         ]
+
+        # FILTER MATCH HISTORY BY DATE
+        date_filter = st.selectbox(
+            "Filter by Analysis Date",
+            [
+                "All Dates",
+                "Last 7 Days",
+                "Last 30 Days",
+                "Last 90 Days",
+            ],
+        )
+
+        today = datetime.now().date()
+
+        date_ranges = {
+            "Last 7 Days": today - timedelta(days=7),
+            "Last 30 Days": today - timedelta(days=30),
+            "Last 90 Days": today - timedelta(days=90),
+        }
+
+        if date_filter != "All Dates":
+            cutoff_date = date_ranges[date_filter]
+
+            filtered_history = [
+                result
+                for result in filtered_history
+                if (
+                    parse_analysis_date(result["analysis_date"])
+                    is not None
+                    and parse_analysis_date(result["analysis_date"]) >= cutoff_date
+                    and parse_analysis_date(result["analysis_date"]) <= today
+                )
+            ]
+
+        # FILTER MATCH HISTORY BY MINIMUM MATCH SCORE
+        minimum_score = st.slider(
+            "Minimum Match Score",
+            min_value=0,
+            max_value=100,
+            value=0,
+            step=5,
+            format="%d%%",
+        )
+
+        filtered_history = [
+            result
+            for result in filtered_history
+            if result["match_score"] >= minimum_score
+        ]
+
+        st.caption(
+            f"Showing analyses with a match score of at least "
+            f"{minimum_score}%."
+        )
 
         # SORT MATCH HISTORY
         sort_option = st.selectbox(
@@ -692,6 +863,62 @@ elif page == "Match History":
             st.info(
                 "No saved analyses match your search and filter settings."
             )
+
+        # CLEAR MATCH HISTORY
+        st.divider()
+        st.subheader("Manage Match History")
+
+        st.warning(
+            "Clearing match history permanently deletes all saved match "
+            "analyses. Your skills, saved jobs, and job requirements "
+            "will not be deleted."
+        )
+
+        if "confirm_clear_history" not in st.session_state:
+            st.session_state["confirm_clear_history"] = False
+
+        if not st.session_state["confirm_clear_history"]:
+            if st.button(
+                "🗑️ Clear Match History",
+                type="secondary",
+            ):
+                st.session_state["confirm_clear_history"] = True
+                st.rerun()
+
+        else:
+            st.error(
+                "Are you sure? This action cannot be undone."
+            )
+
+            confirm_col, cancel_col = st.columns(2)
+
+            with confirm_col:
+                if st.button(
+                    "Yes, Delete All Match History",
+                    type="primary",
+                ):
+                    try:
+                        deleted_count = delete_all_match_history()
+
+                        st.session_state["confirm_clear_history"] = False
+                        st.session_state.pop("comparison_result", None)
+
+                        st.success(
+                            f"Successfully deleted {deleted_count} "
+                            f"match history record(s)."
+                        )
+
+                        st.rerun()
+
+                    except Exception as error:
+                        st.error(
+                            f"Could not clear match history: {error}"
+                        )
+
+            with cancel_col:
+                if st.button("Cancel"):
+                    st.session_state["confirm_clear_history"] = False
+                    st.rerun()
 
     else:
         st.info(

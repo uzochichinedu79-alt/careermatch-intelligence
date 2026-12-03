@@ -4,6 +4,7 @@ Database operations for the Explainable Job Match Analyzer.
 """
 
 import sqlite3
+import json
 from pathlib import Path
 
 
@@ -289,3 +290,100 @@ def get_job_requirements(job_id):
     connection.close()
 
     return requirements
+
+
+def save_match_result(job_id, report):
+    """Save a job match report to the database."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            INSERT INTO match_results (
+                job_id,
+                match_score,
+                matched_skills,
+                missing_skills
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                job_id,
+                report["match_score"],
+                json.dumps(report["matched_skills"]),
+                json.dumps(report["missing_skills"]),
+            ),
+        )
+
+        connection.commit()
+        return cursor.lastrowid
+
+    except (sqlite3.Error, KeyError, TypeError):
+        connection.rollback()
+        return None
+
+    finally:
+        connection.close()
+
+
+def get_match_history():
+    """Retrieve saved match reports with their job details."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            match_results.id,
+            match_results.job_id,
+            match_results.match_score,
+            match_results.matched_skills,
+            match_results.missing_skills,
+            match_results.analysis_date,
+            job_descriptions.job_title,
+            job_descriptions.company
+        FROM match_results
+        INNER JOIN job_descriptions
+            ON match_results.job_id = job_descriptions.id
+        ORDER BY match_results.analysis_date DESC,
+                 match_results.id DESC
+    """)
+
+    history = []
+
+    for row in cursor.fetchall():
+        result = dict(row)
+        result["matched_skills"] = json.loads(
+            result["matched_skills"] or "[]"
+        )
+        result["missing_skills"] = json.loads(
+            result["missing_skills"] or "[]"
+        )
+        history.append(result)
+
+    connection.close()
+
+    return history
+
+
+def delete_all_match_history():
+    """Delete all saved match results without affecting jobs or skills."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute("DELETE FROM match_results")
+        deleted_count = cursor.rowcount
+
+        connection.commit()
+        return deleted_count
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
