@@ -1,3 +1,4 @@
+
 """
 Database operations for the Explainable Job Match Analyzer.
 """
@@ -28,49 +29,97 @@ def create_tables():
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS user_skills (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            skill_name TEXT UNIQUE NOT NULL,
-            proficiency TEXT DEFAULT 'Beginner',
-            date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
+    try:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_skills (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                skill_name TEXT UNIQUE NOT NULL,
+                proficiency TEXT DEFAULT 'Beginner',
+                date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS job_descriptions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_title TEXT NOT NULL,
-            company TEXT,
-            description TEXT NOT NULL,
-            date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS job_descriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_title TEXT NOT NULL,
+                company TEXT,
+                description TEXT NOT NULL,
+                date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS job_requirements (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_id INTEGER NOT NULL,
-            skill_name TEXT NOT NULL,
-            importance TEXT DEFAULT 'Preferred',
-            FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
-        )
-    """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS job_requirements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER NOT NULL,
+                skill_name TEXT NOT NULL,
+                importance TEXT DEFAULT 'Preferred',
+                FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
+            )
+        """)
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS match_results (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_id INTEGER NOT NULL,
-            match_score REAL,
-            matched_skills TEXT,
-            missing_skills TEXT,
-            analysis_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
-        )
-    """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS match_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER NOT NULL,
+                match_score REAL,
+                matched_skills TEXT,
+                missing_skills TEXT,
+                analysis_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
+            )
+        """)
 
-    connection.commit()
-    connection.close()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS job_applications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER NOT NULL UNIQUE,
+                status TEXT NOT NULL DEFAULT 'Wishlist',
+                application_date DATE,
+                job_url TEXT,
+                notes TEXT,
+                date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                follow_up_date DATE,
+                FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
+            )
+        """)
+
+        # Migrate existing databases without deleting application records.
+        cursor.execute("PRAGMA table_info(job_applications)")
+        existing_columns = {
+            row["name"] for row in cursor.fetchall()
+        }
+
+        if "follow_up_date" not in existing_columns:
+            cursor.execute("""
+                ALTER TABLE job_applications
+                ADD COLUMN follow_up_date DATE
+            """)
+
+        # APPLICATION HISTORY TABLE
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS application_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                description TEXT NOT NULL,
+                event_date DATE,
+                date_recorded TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (application_id)
+                    REFERENCES job_applications(id)
+            )
+        """)
+
+        connection.commit()
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 
 def get_tables():
@@ -275,6 +324,317 @@ def get_job_by_id(job_id):
     connection.close()
 
     return dict(job) if job else None
+
+
+def add_job_application(
+    job_id,
+    status="Wishlist",
+    application_date=None,
+    job_url="",
+    notes="",
+):
+    """Create an application-tracking record for a saved job."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            INSERT INTO job_applications (
+                job_id,
+                status,
+                application_date,
+                job_url,
+                notes
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (job_id, status, application_date, job_url, notes),
+        )
+
+        application_id = cursor.lastrowid
+        connection.commit()
+
+        return application_id
+
+    except sqlite3.IntegrityError:
+        connection.rollback()
+        return None
+
+    finally:
+        connection.close()
+
+
+def get_job_applications():
+    """Retrieve application records together with their job details."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute("""
+            SELECT
+                job_applications.*,
+                job_descriptions.job_title,
+                job_descriptions.company,
+                job_descriptions.description
+            FROM job_applications
+            INNER JOIN job_descriptions
+                ON job_applications.job_id = job_descriptions.id
+            ORDER BY job_applications.last_updated DESC,
+                     job_applications.id DESC
+        """)
+
+        return [dict(row) for row in cursor.fetchall()]
+
+    finally:
+        connection.close()
+
+
+def get_job_application(application_id):
+    """Retrieve one application-tracking record by its ID."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT
+                job_applications.*,
+                job_descriptions.job_title,
+                job_descriptions.company,
+                job_descriptions.description
+            FROM job_applications
+            INNER JOIN job_descriptions
+                ON job_applications.job_id = job_descriptions.id
+            WHERE job_applications.id = ?
+            """,
+            (application_id,),
+        )
+
+        application = cursor.fetchone()
+
+        return dict(application) if application else None
+
+    finally:
+        connection.close()
+
+
+def update_job_application(
+    application_id,
+    status,
+    application_date=None,
+    job_url="",
+    notes="",
+):
+    """Update the status and details of an application."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE job_applications
+            SET
+                status = ?,
+                application_date = ?,
+                job_url = ?,
+                notes = ?,
+                last_updated = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                status,
+                application_date,
+                job_url,
+                notes,
+                application_id,
+            ),
+        )
+
+        connection.commit()
+        return cursor.rowcount > 0
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def update_application_follow_up(application_id, follow_up_date):
+    """Set or clear the follow-up date for an application."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE job_applications
+            SET
+                follow_up_date = ?,
+                last_updated = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (follow_up_date, application_id),
+        )
+
+        connection.commit()
+        return cursor.rowcount > 0
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+# APPLICATION HISTORY OPERATIONS
+
+def add_application_history(
+    application_id,
+    event_type,
+    description,
+    event_date=None,
+):
+    """Add a dated history entry to an application."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            INSERT INTO application_history (
+                application_id,
+                event_type,
+                description,
+                event_date
+            )
+            SELECT ?, ?, ?, ?
+            WHERE EXISTS (
+                SELECT 1
+                FROM job_applications
+                WHERE id = ?
+            )
+            """,
+            (
+                application_id,
+                event_type,
+                description,
+                event_date,
+                application_id,
+            ),
+        )
+
+        if cursor.rowcount == 0:
+            connection.rollback()
+            return None
+
+        history_id = cursor.lastrowid
+
+        connection.commit()
+        return history_id
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def get_application_history(application_id):
+    """Retrieve the history entries for one application."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT *
+            FROM application_history
+            WHERE application_id = ?
+            ORDER BY
+                COALESCE(event_date, date(date_recorded)) DESC,
+                date_recorded DESC,
+                id DESC
+            """,
+            (application_id,),
+        )
+
+        return [dict(row) for row in cursor.fetchall()]
+
+    finally:
+        connection.close()
+
+
+def delete_application_history(history_id):
+    """Delete one history entry from an application."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            DELETE FROM application_history
+            WHERE id = ?
+            """,
+            (history_id,),
+        )
+
+        deleted = cursor.rowcount > 0
+        connection.commit()
+
+        return deleted
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def delete_job_application(application_id):
+    """Delete an application and its history without deleting its job."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            DELETE FROM application_history
+            WHERE application_id = ?
+            """,
+            (application_id,),
+        )
+
+        cursor.execute(
+            "DELETE FROM job_applications WHERE id = ?",
+            (application_id,),
+        )
+
+        deleted = cursor.rowcount > 0
+        connection.commit()
+
+        return deleted
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 
 def get_jobs_for_comparison(job_ids):
@@ -508,6 +868,19 @@ def delete_job(job_id):
     cursor = connection.cursor()
 
     try:
+        # Remove history before removing its application record.
+        cursor.execute(
+            """
+            DELETE FROM application_history
+            WHERE application_id IN (
+                SELECT id
+                FROM job_applications
+                WHERE job_id = ?
+            )
+            """,
+            (job_id,),
+        )
+
         cursor.execute(
             "DELETE FROM match_results WHERE job_id = ?",
             (job_id,),
@@ -515,6 +888,11 @@ def delete_job(job_id):
 
         cursor.execute(
             "DELETE FROM job_requirements WHERE job_id = ?",
+            (job_id,),
+        )
+
+        cursor.execute(
+            "DELETE FROM job_applications WHERE job_id = ?",
             (job_id,),
         )
 
