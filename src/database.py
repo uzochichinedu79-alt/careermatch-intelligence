@@ -1,4 +1,3 @@
-
 """
 Database operations for the Explainable Job Match Analyzer.
 """
@@ -82,6 +81,8 @@ def create_tables():
                 date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 follow_up_date DATE,
+                priority TEXT NOT NULL DEFAULT 'Medium',
+                deadline DATE,
                 FOREIGN KEY (job_id) REFERENCES job_descriptions(id)
             )
         """)
@@ -96,6 +97,18 @@ def create_tables():
             cursor.execute("""
                 ALTER TABLE job_applications
                 ADD COLUMN follow_up_date DATE
+            """)
+
+        if "priority" not in existing_columns:
+            cursor.execute("""
+                ALTER TABLE job_applications
+                ADD COLUMN priority TEXT NOT NULL DEFAULT 'Medium'
+            """)
+
+        if "deadline" not in existing_columns:
+            cursor.execute("""
+                ALTER TABLE job_applications
+                ADD COLUMN deadline DATE
             """)
 
         # APPLICATION HISTORY TABLE
@@ -482,6 +495,71 @@ def update_application_follow_up(application_id, follow_up_date):
             WHERE id = ?
             """,
             (follow_up_date, application_id),
+        )
+
+        connection.commit()
+        return cursor.rowcount > 0
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def update_application_deadline(application_id, deadline):
+    """Set or clear the deadline for an application."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE job_applications
+            SET
+                deadline = ?,
+                last_updated = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (deadline, application_id),
+        )
+
+        connection.commit()
+        return cursor.rowcount > 0
+
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def update_application_priority(application_id, priority):
+    """Update an application's priority level."""
+
+    allowed_priorities = {"High", "Medium", "Low"}
+
+    if priority not in allowed_priorities:
+        raise ValueError(
+            "Priority must be High, Medium, or Low."
+        )
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE job_applications
+            SET
+                priority = ?,
+                last_updated = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (priority, application_id),
         )
 
         connection.commit()

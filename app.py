@@ -1,4 +1,3 @@
-
 import streamlit as st
 import csv
 import io
@@ -25,6 +24,8 @@ from src.database import (
     get_job_applications,
     update_job_application,
     update_application_follow_up,
+    update_application_priority,
+    update_application_deadline,
     add_application_history,
     get_application_history,
     delete_application_history,
@@ -54,6 +55,15 @@ def parse_analysis_date(date_value):
 
 
 def parse_follow_up_date(date_value):
+    if not date_value:
+        return None
+    try:
+        return date.fromisoformat(str(date_value))
+    except (ValueError, TypeError):
+        return None
+
+
+def parse_deadline_date(date_value):
     if not date_value:
         return None
     try:
@@ -985,6 +995,108 @@ elif page == "Application Tracker":
 
         today = date.today()
 
+        # UPCOMING APPLICATION DEADLINES
+        st.divider()
+        st.subheader("⏳ Upcoming Application Deadlines")
+        upcoming_deadlines = []
+
+        for application in applications:
+            deadline_date = parse_deadline_date(
+                application.get("deadline")
+            )
+            if deadline_date and deadline_date >= today:
+                upcoming_deadlines.append((deadline_date, application))
+
+        upcoming_deadlines.sort(key=lambda item: item[0])
+
+        if upcoming_deadlines:
+            st.caption(
+                f"You have {len(upcoming_deadlines)} upcoming "
+                "application deadline(s), ordered by date."
+            )
+
+            for deadline_date, application in upcoming_deadlines:
+                days_until = (deadline_date - today).days
+
+                timing_label = (
+                    "Due today" if days_until == 0
+                    else "Due tomorrow" if days_until == 1
+                    else f"Due in {days_until} days"
+                )
+
+                company_name = (
+                    application["company"] or "Company not provided"
+                )
+
+                with st.container(border=True):
+                    deadline_col1, deadline_col2 = st.columns([3, 1])
+
+                    with deadline_col1:
+                        st.markdown(f"**{application['job_title']}**")
+                        st.write(company_name)
+                        st.caption(
+                            f"Status: {application['status']} | "
+                            f"Priority: {application.get('priority') or 'Medium'}"
+                        )
+
+                    with deadline_col2:
+                        st.metric(
+                            "Deadline",
+                            deadline_date.strftime("%d %b %Y"),
+                        )
+                        st.caption(timing_label)
+        else:
+            st.info("No upcoming application deadlines have been set.")
+
+        # OVERDUE APPLICATION DEADLINES
+        st.divider()
+        st.subheader("🚨 Expired Application Deadlines")
+        expired_deadlines = []
+
+        for application in applications:
+            deadline_date = parse_deadline_date(
+                application.get("deadline")
+            )
+
+            if (
+                deadline_date
+                and deadline_date < today
+                and application["status"] not in ["Rejected", "Offer"]
+            ):
+                days_overdue = (today - deadline_date).days
+                expired_deadlines.append(
+                    (deadline_date, days_overdue, application)
+                )
+
+        expired_deadlines.sort(key=lambda item: item[0])
+
+        if expired_deadlines:
+            st.warning(
+                f"You have {len(expired_deadlines)} application deadline(s) "
+                "that have passed. Review these opportunities."
+            )
+
+            for deadline_date, days_overdue, application in expired_deadlines:
+                company_name = (
+                    application["company"] or "Company not provided"
+                )
+
+                with st.container(border=True):
+                    expired_col1, expired_col2 = st.columns([3, 1])
+
+                    with expired_col1:
+                        st.markdown(f"**{application['job_title']}**")
+                        st.write(company_name)
+                        st.caption(
+                            f"Current status: {application['status']}"
+                        )
+
+                    with expired_col2:
+                        st.metric("Days Past Deadline", days_overdue)
+                        st.caption(deadline_date.strftime("%d %b %Y"))
+        else:
+            st.success("No expired application deadlines.")
+
         # UPCOMING FOLLOW-UPS
         st.divider()
         st.subheader("📅 Upcoming Follow-ups")
@@ -1080,9 +1192,9 @@ elif page == "Application Tracker":
         csv_buffer = io.StringIO()
         csv_writer = csv.writer(csv_buffer)
         csv_writer.writerow([
-            "Job Title", "Company", "Status", "Date Added",
-            "Application Date", "Follow-up Date", "Job URL",
-            "Notes", "Last Updated",
+            "Job Title", "Company", "Status", "Priority", "Date Added",
+            "Application Date", "Application Deadline", "Follow-up Date",
+            "Job URL", "Notes", "Last Updated",
         ])
 
         for application in applications:
@@ -1090,8 +1202,10 @@ elif page == "Application Tracker":
                 application["job_title"],
                 application["company"] or "Company not provided",
                 application["status"],
+                application.get("priority") or "Medium",
                 application["date_added"],
                 application.get("application_date") or "",
+                application.get("deadline") or "",
                 application.get("follow_up_date") or "",
                 application.get("job_url") or "",
                 application.get("notes") or "",
@@ -1107,15 +1221,31 @@ elif page == "Application Tracker":
 
         st.divider()
         st.subheader("Your Tracked Applications")
-        selected_status_filter = st.selectbox(
-            "Filter Applications by Status",
-            ["All Statuses"] + application_statuses,
-        )
+
+        filter_col1, filter_col2 = st.columns(2)
+        with filter_col1:
+            selected_status_filter = st.selectbox(
+                "Filter Applications by Status",
+                ["All Statuses"] + application_statuses,
+            )
+        with filter_col2:
+            selected_priority_filter = st.selectbox(
+                "Filter Applications by Priority",
+                ["All Priorities", "High", "Medium", "Low"],
+            )
+
         filtered_applications = [
             application for application in applications
             if (
-                selected_status_filter == "All Statuses"
-                or application["status"] == selected_status_filter
+                (
+                    selected_status_filter == "All Statuses"
+                    or application["status"] == selected_status_filter
+                )
+                and (
+                    selected_priority_filter == "All Priorities"
+                    or (application.get("priority") or "Medium")
+                    == selected_priority_filter
+                )
             )
         ]
         st.caption(
@@ -1128,10 +1258,14 @@ elif page == "Application Tracker":
                 job_title = application["job_title"]
                 company = application["company"] or "Company not provided"
                 status = application["status"]
+                priority = application.get("priority") or "Medium"
                 application_id = application["id"]
 
-                with st.expander(f"{job_title} at {company} — {status}"):
+                with st.expander(
+                    f"{job_title} at {company} — {status} — {priority} Priority"
+                ):
                     st.write(f"**Current Status:** {status}")
+                    st.write(f"**Current Priority:** {priority}")
                     st.write(f"**Date Added:** {application['date_added']}")
 
                     if application.get("application_date"):
@@ -1139,11 +1273,19 @@ elif page == "Application Tracker":
                             f"**Application Date:** "
                             f"{application['application_date']}"
                         )
+
+                    if application.get("deadline"):
+                        st.write(
+                            f"**Application Deadline:** "
+                            f"{application['deadline']}"
+                        )
+
                     if application.get("follow_up_date"):
                         st.write(
                             f"**Follow-up Date:** "
                             f"{application['follow_up_date']}"
                         )
+
                     if application.get("job_url"):
                         st.write(f"**Job URL:** {application['job_url']}")
                     if application.get("notes"):
@@ -1159,6 +1301,11 @@ elif page == "Application Tracker":
                         application_statuses.index(status)
                         if status in application_statuses else 0
                     )
+                    priority_options = ["High", "Medium", "Low"]
+                    priority_index = (
+                        priority_options.index(priority)
+                        if priority in priority_options else 1
+                    )
 
                     with st.form(f"update_application_{application_id}"):
                         updated_status = st.selectbox(
@@ -1166,10 +1313,25 @@ elif page == "Application Tracker":
                             application_statuses,
                             index=status_index,
                         )
+                        updated_priority = st.selectbox(
+                            "Application Priority",
+                            priority_options,
+                            index=priority_index,
+                            help=(
+                                "High: act on this opportunity first. "
+                                "Medium: normal priority. Low: lower urgency."
+                            ),
+                        )
                         updated_application_date = st.text_input(
                             "Application Date (YYYY-MM-DD)",
                             value=application.get("application_date") or "",
                             placeholder="2026-12-04",
+                        )
+                        updated_deadline = st.text_input(
+                            "Application Deadline (YYYY-MM-DD)",
+                            value=application.get("deadline") or "",
+                            placeholder="2026-12-15",
+                            help="Leave blank to remove the application deadline.",
                         )
                         updated_follow_up_date = st.text_input(
                             "Follow-up Date (YYYY-MM-DD)",
@@ -1191,6 +1353,7 @@ elif page == "Application Tracker":
 
                         if update_submitted:
                             date_value = updated_application_date.strip()
+                            deadline_value = updated_deadline.strip()
                             follow_up_value = updated_follow_up_date.strip()
 
                             if date_value:
@@ -1199,6 +1362,18 @@ elif page == "Application Tracker":
                                 except ValueError:
                                     st.error(
                                         "Enter the application date "
+                                        "in YYYY-MM-DD format."
+                                    )
+                                    st.stop()
+
+                            if deadline_value:
+                                try:
+                                    datetime.strptime(
+                                        deadline_value, "%Y-%m-%d"
+                                    )
+                                except ValueError:
+                                    st.error(
+                                        "Enter the application deadline "
                                         "in YYYY-MM-DD format."
                                     )
                                     st.stop()
@@ -1225,11 +1400,24 @@ elif page == "Application Tracker":
                             )
 
                             if success:
+                                priority_success = update_application_priority(
+                                    application_id=application_id,
+                                    priority=updated_priority,
+                                )
                                 follow_up_success = update_application_follow_up(
                                     application_id=application_id,
                                     follow_up_date=follow_up_value or None,
                                 )
-                                if follow_up_success:
+                                deadline_success = update_application_deadline(
+                                    application_id=application_id,
+                                    deadline=deadline_value or None,
+                                )
+
+                                if (
+                                    follow_up_success
+                                    and priority_success
+                                    and deadline_success
+                                ):
                                     if old_status != updated_status:
                                         add_application_history(
                                             application_id,
@@ -1241,16 +1429,18 @@ elif page == "Application Tracker":
                                             ),
                                             date.today().isoformat(),
                                         )
+
                                     st.success(
-                                        "Application details and follow-up "
-                                        "date updated successfully!"
+                                        "Application details, priority, "
+                                        "deadline, and follow-up date "
+                                        "updated successfully!"
                                     )
                                     st.rerun()
                                 else:
                                     st.error(
                                         "Application details were updated, "
-                                        "but the follow-up date could not "
-                                        "be saved."
+                                        "but one or more additional fields "
+                                        "could not be saved."
                                     )
                             else:
                                 st.error("Could not update this application.")
@@ -1342,7 +1532,7 @@ elif page == "Application Tracker":
                             "to start recording this application's timeline."
                         )
         else:
-            st.info("No applications match the selected status filter.")
+            st.info("No applications match the selected filters.")
     else:
         st.info(
             "Your Application Tracker is empty. Add one of your saved "
