@@ -1,4 +1,3 @@
-
 """
 Database operations for the Explainable Job Match Analyzer.
 """
@@ -276,6 +275,149 @@ def get_job_by_id(job_id):
     connection.close()
 
     return dict(job) if job else None
+
+
+def get_jobs_for_comparison(job_ids):
+    """
+    Retrieve job details, requirements, and latest match reports
+    for a group of selected jobs.
+    """
+
+    if not job_ids:
+        return []
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        placeholders = ",".join("?" for _ in job_ids)
+
+        cursor.execute(
+            f"""
+            SELECT *
+            FROM job_descriptions
+            WHERE id IN ({placeholders})
+            ORDER BY date_added DESC
+            """,
+            tuple(job_ids),
+        )
+
+        jobs = [dict(row) for row in cursor.fetchall()]
+
+        for job in jobs:
+            job_id = job["id"]
+
+            cursor.execute(
+                """
+                SELECT skill_name, importance
+                FROM job_requirements
+                WHERE job_id = ?
+                ORDER BY skill_name
+                """,
+                (job_id,),
+            )
+
+            job["requirements"] = [
+                dict(row) for row in cursor.fetchall()
+            ]
+
+            cursor.execute(
+                """
+                SELECT
+                    match_score,
+                    matched_skills,
+                    missing_skills,
+                    analysis_date
+                FROM match_results
+                WHERE job_id = ?
+                ORDER BY analysis_date DESC, id DESC
+                LIMIT 1
+                """,
+                (job_id,),
+            )
+
+            latest_match = cursor.fetchone()
+
+            if latest_match:
+                latest_match = dict(latest_match)
+                latest_match["matched_skills"] = json.loads(
+                    latest_match["matched_skills"] or "[]"
+                )
+                latest_match["missing_skills"] = json.loads(
+                    latest_match["missing_skills"] or "[]"
+                )
+
+            job["latest_match"] = latest_match
+
+        return jobs
+
+    finally:
+        connection.close()
+
+
+def rank_jobs_for_comparison(job_ids):
+    """
+    Rank selected jobs using their latest match results.
+
+    Ranking priorities:
+    1. Jobs with a saved match report come first.
+    2. Higher match scores rank higher.
+    3. Higher skill coverage ranks higher.
+    4. Fewer missing skills rank higher.
+    5. More matched skills rank higher.
+    """
+
+    jobs = get_jobs_for_comparison(job_ids)
+
+    for job in jobs:
+        latest_match = job.get("latest_match")
+
+        if not latest_match:
+            job["is_analyzed"] = False
+            job["skill_coverage"] = 0
+            job["matched_skill_count"] = 0
+            job["missing_skill_count"] = 0
+            job["ranking_score"] = None
+            continue
+
+        matched_skills = latest_match.get("matched_skills") or []
+        missing_skills = latest_match.get("missing_skills") or []
+
+        matched_count = len(matched_skills)
+        missing_count = len(missing_skills)
+        total_skills = matched_count + missing_count
+
+        if total_skills > 0:
+            skill_coverage = (matched_count / total_skills) * 100
+        else:
+            skill_coverage = 0
+
+        match_score = latest_match.get("match_score")
+
+        if match_score is None:
+            match_score = 0
+
+        job["is_analyzed"] = True
+        job["skill_coverage"] = round(skill_coverage, 2)
+        job["matched_skill_count"] = matched_count
+        job["missing_skill_count"] = missing_count
+        job["ranking_score"] = float(match_score)
+
+    jobs.sort(
+        key=lambda job: (
+            job["is_analyzed"],
+            job["ranking_score"] if job["ranking_score"] is not None else -1,
+            job["skill_coverage"],
+            -job["missing_skill_count"],
+            job["matched_skill_count"],
+        ),
+        reverse=True,
+    )
+
+    for position, job in enumerate(jobs, start=1):
+        job["comparison_rank"] = position
+
+    return jobs
 
 
 def update_job(job_id, job_title, company, description):

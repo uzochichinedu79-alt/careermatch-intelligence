@@ -14,6 +14,8 @@ from src.database import (
     add_job,
     get_all_jobs,
     search_jobs,
+    get_jobs_for_comparison,
+    rank_jobs_for_comparison,
     save_job_requirements,
     get_job_requirements,
     save_match_result,
@@ -59,6 +61,7 @@ page = st.sidebar.radio(
         "Home",
         "My Skills",
         "Analyze a Job",
+        "Job Comparison",
         "Match History",
     ],
 )
@@ -499,6 +502,496 @@ elif page == "Analyze a Job":
 
     else:
         st.info("You haven't saved any jobs yet.")
+
+
+# JOB COMPARISON PAGE
+elif page == "Job Comparison":
+    st.title("⚖️ Job Comparison")
+
+    st.write(
+        """
+        Compare saved job vacancies side by side to identify
+        differences in requirements, match scores, and skill gaps.
+        """
+    )
+
+    st.divider()
+
+    all_jobs = get_all_jobs()
+
+    if len(all_jobs) < 2:
+        st.info(
+            "You need at least two saved jobs to use Job Comparison. "
+            "Save more jobs under Analyze a Job first."
+        )
+
+    else:
+        job_options = {
+            (
+                f"{job['job_title']} — "
+                f"{job['company'] or 'Company not provided'} "
+                f"(ID: {job['id']})"
+            ): job["id"]
+            for job in all_jobs
+        }
+
+        st.subheader("Select Jobs to Compare")
+
+        selected_labels = st.multiselect(
+            "Choose between 2 and 4 saved jobs",
+            options=list(job_options.keys()),
+            max_selections=4,
+            help="Select at least two jobs to compare.",
+        )
+
+        selected_ids = [
+            job_options[label]
+            for label in selected_labels
+        ]
+
+        if len(selected_ids) < 2:
+            st.info("Select at least two jobs to see the comparison.")
+
+        else:
+            # RETRIEVE RANKED COMPARISON DATA
+            comparison_jobs = rank_jobs_for_comparison(selected_ids)
+
+            if len(comparison_jobs) < 2:
+                st.warning(
+                    "Could not retrieve enough saved jobs for comparison."
+                )
+
+            else:
+                st.divider()
+                st.subheader("Job Overview")
+
+                comparison_columns = st.columns(len(comparison_jobs))
+
+                for column, job in zip(
+                    comparison_columns,
+                    comparison_jobs,
+                ):
+                    with column:
+                        st.markdown(f"### {job['job_title']}")
+                        st.write(
+                            job["company"] or "Company not provided"
+                        )
+                        st.caption(
+                            f"Saved: {job['date_added']}"
+                        )
+
+                # JOB COMPARISON INSIGHTS
+                st.divider()
+                st.subheader("🏆 Job Comparison Insights")
+
+                analyzed_jobs = [
+                    job for job in comparison_jobs
+                    if job["is_analyzed"]
+                ]
+
+                if analyzed_jobs:
+                    best_job = analyzed_jobs[0]
+
+                    lowest_gap_job = min(
+                        analyzed_jobs,
+                        key=lambda job: job["missing_skill_count"],
+                    )
+
+                    most_matched_job = max(
+                        analyzed_jobs,
+                        key=lambda job: job["matched_skill_count"],
+                    )
+
+                    st.success(
+                        f"**Strongest Overall Match: "
+                        f"{best_job['job_title']}** at "
+                        f"{best_job['company'] or 'Company not provided'}. "
+                        f"It ranks first with a "
+                        f"{best_job['ranking_score']:.1f}% match score."
+                    )
+
+                    insight_col1, insight_col2, insight_col3 = st.columns(3)
+
+                    with insight_col1:
+                        st.metric(
+                            "Best Overall Match",
+                            best_job["job_title"],
+                            f"{best_job['ranking_score']:.1f}% match",
+                        )
+
+                    with insight_col2:
+                        st.metric(
+                            "Smallest Skills Gap",
+                            lowest_gap_job["job_title"],
+                            f"{lowest_gap_job['missing_skill_count']} missing skills",
+                        )
+
+                    with insight_col3:
+                        st.metric(
+                            "Most Matched Skills",
+                            most_matched_job["job_title"],
+                            f"{most_matched_job['matched_skill_count']} matched skills",
+                        )
+
+                    st.markdown("**Automatic Comparison Verdict**")
+
+                    if len(analyzed_jobs) == 1:
+                        st.info(
+                            "Only one selected job has been analyzed. "
+                            "Analyze the other jobs to get a meaningful "
+                            "ranking across all selected opportunities."
+                        )
+
+                    elif best_job["ranking_score"] >= 80:
+                        st.success(
+                            "Your strongest-ranked opportunity is a strong "
+                            "match. Consider prioritizing this application "
+                            "while reviewing any remaining skill gaps."
+                        )
+
+                    elif best_job["ranking_score"] >= 60:
+                        st.info(
+                            "Your strongest-ranked opportunity is a "
+                            "reasonable match. Strengthening the missing "
+                            "skills could improve your competitiveness."
+                        )
+
+                    else:
+                        st.warning(
+                            "Even your strongest-ranked opportunity has "
+                            "a relatively low match score. Review the "
+                            "missing skills before prioritizing these roles."
+                        )
+
+                    st.markdown("**Ranking of Analyzed Jobs**")
+
+                    ranking_data = []
+
+                    for job in analyzed_jobs:
+                        ranking_data.append({
+                            "Rank": job["comparison_rank"],
+                            "Job Title": job["job_title"],
+                            "Company": job["company"] or "Not provided",
+                            "Match Score": f"{job['ranking_score']:.1f}%",
+                            "Skill Coverage": f"{job['skill_coverage']:.1f}%",
+                            "Matched Skills": job["matched_skill_count"],
+                            "Missing Skills": job["missing_skill_count"],
+                        })
+
+                    st.dataframe(
+                        pd.DataFrame(ranking_data),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+                else:
+                    st.info(
+                        "None of the selected jobs has a saved match report. "
+                        "Analyze at least one job under Analyze a Job to "
+                        "generate comparison insights."
+                    )
+
+                unanalyzed_jobs = [
+                    job for job in comparison_jobs
+                    if not job["is_analyzed"]
+                ]
+
+                if unanalyzed_jobs:
+                    st.caption(
+                        "Not yet analyzed: "
+                        + ", ".join(
+                            job["job_title"] for job in unanalyzed_jobs
+                        )
+                    )
+
+                # EXPORT JOB COMPARISON REPORT
+                st.divider()
+                st.subheader("Export Comparison Report")
+
+                csv_buffer = io.StringIO()
+                csv_writer = csv.writer(csv_buffer)
+
+                csv_writer.writerow([
+                    "Comparison Rank",
+                    "Job Title",
+                    "Company",
+                    "Match Score",
+                    "Match Category",
+                    "Skill Coverage",
+                    "Matched Skill Count",
+                    "Missing Skill Count",
+                    "Total Required Skills",
+                    "Matched Skills",
+                    "Missing Skills",
+                ])
+
+                for job in comparison_jobs:
+                    latest_match = job["latest_match"]
+
+                    if latest_match:
+                        match_score = latest_match["match_score"]
+                        match_category = get_match_label(match_score)
+                        matched_skills = latest_match["matched_skills"] or []
+                        missing_skills = latest_match["missing_skills"] or []
+                        skill_coverage = job["skill_coverage"]
+                        matched_count = job["matched_skill_count"]
+                        missing_count = job["missing_skill_count"]
+                    else:
+                        match_score = ""
+                        match_category = "Not analyzed"
+                        matched_skills = []
+                        missing_skills = []
+                        skill_coverage = ""
+                        matched_count = 0
+                        missing_count = 0
+
+                    csv_writer.writerow([
+                        job["comparison_rank"],
+                        job["job_title"],
+                        job["company"] or "Company not provided",
+                        match_score,
+                        match_category,
+                        skill_coverage,
+                        matched_count,
+                        missing_count,
+                        len(job["requirements"]),
+                        ", ".join(matched_skills),
+                        ", ".join(missing_skills),
+                    ])
+
+                st.download_button(
+                    label="📥 Download Job Comparison Report as CSV",
+                    data=csv_buffer.getvalue(),
+                    file_name="job_comparison_report.csv",
+                    mime="text/csv",
+                )
+
+                st.divider()
+                st.subheader("Match Score Comparison")
+
+                score_columns = st.columns(len(comparison_jobs))
+
+                for column, job in zip(
+                    score_columns,
+                    comparison_jobs,
+                ):
+                    with column:
+                        latest_match = job["latest_match"]
+
+                        if latest_match:
+                            score = latest_match["match_score"]
+
+                            st.metric(
+                                "Latest Match Score",
+                                f"{score:.1f}%",
+                                delta=get_match_label(score),
+                            )
+
+                            st.progress(
+                                min(max(score / 100, 0.0), 1.0)
+                            )
+
+                            st.caption(
+                                f"Analyzed: {latest_match['analysis_date']}"
+                            )
+                        else:
+                            st.metric(
+                                "Latest Match Score",
+                                "Not analyzed",
+                            )
+                            st.caption(
+                                "Analyze this job under Analyze a Job."
+                            )
+
+                st.divider()
+                st.subheader("Required Skills Comparison")
+
+                all_required_skills = sorted({
+                    requirement["skill_name"]
+                    for job in comparison_jobs
+                    for requirement in job["requirements"]
+                })
+
+                if all_required_skills:
+                    requirements_data = {
+                        "Skill": all_required_skills
+                    }
+
+                    for job in comparison_jobs:
+                        job_name = (
+                            f"{job['job_title']} "
+                            f"({job['company'] or 'No company'})"
+                        )
+
+                        job_skill_names = {
+                            requirement["skill_name"].lower()
+                            for requirement in job["requirements"]
+                        }
+
+                        requirements_data[job_name] = [
+                            "Required"
+                            if skill.lower() in job_skill_names
+                            else "—"
+                            for skill in all_required_skills
+                        ]
+
+                    requirements_df = pd.DataFrame(
+                        requirements_data
+                    )
+
+                    st.dataframe(
+                        requirements_df,
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+                    requirement_counts = st.columns(
+                        len(comparison_jobs)
+                    )
+
+                    for column, job in zip(
+                        requirement_counts,
+                        comparison_jobs,
+                    ):
+                        with column:
+                            st.metric(
+                                f"{job['job_title']}: Required Skills",
+                                len(job["requirements"]),
+                            )
+
+                else:
+                    st.info(
+                        "No extracted requirements were found "
+                        "for the selected jobs."
+                    )
+
+                st.divider()
+                st.subheader("Matched Skills Comparison")
+
+                matched_skill_union = sorted({
+                    skill
+                    for job in comparison_jobs
+                    if job["latest_match"]
+                    for skill in job["latest_match"]["matched_skills"]
+                })
+
+                if matched_skill_union:
+                    matched_data = {
+                        "Skill": matched_skill_union
+                    }
+
+                    for job in comparison_jobs:
+                        job_name = (
+                            f"{job['job_title']} "
+                            f"({job['company'] or 'No company'})"
+                        )
+
+                        job_matched = (
+                            {
+                                skill.lower()
+                                for skill in job["latest_match"]["matched_skills"]
+                            }
+                            if job["latest_match"]
+                            else set()
+                        )
+
+                        matched_data[job_name] = [
+                            "Matched"
+                            if skill.lower() in job_matched
+                            else "—"
+                            for skill in matched_skill_union
+                        ]
+
+                    st.dataframe(
+                        pd.DataFrame(matched_data),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+                else:
+                    st.info(
+                        "No matched skills are available yet. "
+                        "Analyze the selected jobs first."
+                    )
+
+                st.divider()
+                st.subheader("Missing Skills Comparison")
+
+                missing_skill_union = sorted({
+                    skill
+                    for job in comparison_jobs
+                    if job["latest_match"]
+                    for skill in job["latest_match"]["missing_skills"]
+                })
+
+                if missing_skill_union:
+                    missing_data = {
+                        "Skill": missing_skill_union
+                    }
+
+                    for job in comparison_jobs:
+                        job_name = (
+                            f"{job['job_title']} "
+                            f"({job['company'] or 'No company'})"
+                        )
+
+                        job_missing = (
+                            {
+                                skill.lower()
+                                for skill in job["latest_match"]["missing_skills"]
+                            }
+                            if job["latest_match"]
+                            else set()
+                        )
+
+                        missing_data[job_name] = [
+                            "Missing"
+                            if skill.lower() in job_missing
+                            else "—"
+                            for skill in missing_skill_union
+                        ]
+
+                    st.dataframe(
+                        pd.DataFrame(missing_data),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+                else:
+                    st.success(
+                        "No missing skills recorded for these jobs."
+                    )
+
+                st.divider()
+                st.subheader("Comparison Summary")
+
+                summary_columns = st.columns(len(comparison_jobs))
+
+                for column, job in zip(
+                    summary_columns,
+                    comparison_jobs,
+                ):
+                    with column:
+                        st.markdown(f"**{job['job_title']}**")
+
+                        st.write(
+                            f"Required skills: {len(job['requirements'])}"
+                        )
+
+                        if job["latest_match"]:
+                            latest_match = job["latest_match"]
+
+                            st.write(
+                                "Matched skills: "
+                                f"{len(latest_match['matched_skills'])}"
+                            )
+
+                            st.write(
+                                "Missing skills: "
+                                f"{len(latest_match['missing_skills'])}"
+                            )
+                        else:
+                            st.write("Match analysis: Not available")
 
 
 # MATCH HISTORY PAGE
@@ -990,3 +1483,576 @@ elif page == "Match History":
             "You haven't saved any match analyses yet. "
             "Analyze a job to start building your history."
         )
+
+                    )
+
+                st.divider()
+                st.subheader("Missing Skills Comparison")
+
+                missing_skill_union = sorted({
+                    skill
+                    for job in comparison_jobs
+                    if job["latest_match"]
+                    for skill in job["latest_match"]["missing_skills"]
+                })
+
+                if missing_skill_union:
+                    missing_data = {
+                        "Skill": missing_skill_union
+                    }
+
+                    for job in comparison_jobs:
+                        job_name = (
+                            f"{job['job_title']} "
+                            f"({job['company'] or 'No company'})"
+                        )
+
+                        job_missing = (
+                            {
+                                skill.lower()
+                                for skill in job["latest_match"]["missing_skills"]
+                            }
+                            if job["latest_match"]
+                            else set()
+                        )
+
+                        missing_data[job_name] = [
+                            "Missing"
+                            if skill.lower() in job_missing
+                            else "—"
+                            for skill in missing_skill_union
+                        ]
+
+                    st.dataframe(
+                        pd.DataFrame(missing_data),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+                else:
+                    st.success(
+                        "No missing skills recorded for these jobs."
+                    )
+
+                st.divider()
+                st.subheader("Comparison Summary")
+
+                summary_columns = st.columns(len(comparison_jobs))
+
+                for column, job in zip(
+                    summary_columns,
+                    comparison_jobs,
+                ):
+                    with column:
+                        st.markdown(f"**{job['job_title']}**")
+
+                        st.write(
+                            f"Required skills: {len(job['requirements'])}"
+                        )
+
+                        if job["latest_match"]:
+                            latest_match = job["latest_match"]
+
+                            st.write(
+                                "Matched skills: "
+                                f"{len(latest_match['matched_skills'])}"
+                            )
+
+                            st.write(
+                                "Missing skills: "
+                                f"{len(latest_match['missing_skills'])}"
+                            )
+                        else:
+                            st.write("Match analysis: Not available")
+
+
+# MATCH HISTORY PAGE
+elif page == "Match History":
+    st.title("Match History")
+
+    st.write("Review your previously saved job match analyses.")
+
+    st.divider()
+
+    history = get_match_history()
+
+    if history:
+        # CALCULATE HISTORY STATISTICS
+        scores = [
+            result["match_score"]
+            for result in history
+        ]
+
+        total_analyses = len(history)
+        average_score = sum(scores) / total_analyses
+        highest_score = max(scores)
+        strong_matches = sum(
+            1 for score in scores if score >= 80
+        )
+
+        st.subheader("Your Matching Statistics")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        with col1:
+            st.metric(
+                "Total Analyses",
+                total_analyses,
+            )
+
+        with col2:
+            st.metric(
+                "Average Match Score",
+                f"{average_score:.1f}%",
+            )
+
+        with col3:
+            st.metric(
+                "Highest Match Score",
+                f"{highest_score:.1f}%",
+            )
+
+        with col4:
+            st.metric(
+                "Strong Matches",
+                strong_matches,
+            )
+
+        # MATCH CATEGORY SUMMARY DASHBOARD
+        st.divider()
+        st.subheader("Match Category Summary")
+
+        match_categories = [
+            "Strong Match",
+            "Good Match",
+            "Partial Match",
+            "Low Match",
+        ]
+
+        category_counts = {
+            category: sum(
+                1
+                for result in history
+                if get_match_label(result["match_score"]) == category
+            )
+            for category in match_categories
+        }
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        with col1:
+            st.metric(
+                "Strong Matches",
+                category_counts["Strong Match"],
+            )
+
+        with col2:
+            st.metric(
+                "Good Matches",
+                category_counts["Good Match"],
+            )
+
+        with col3:
+            st.metric(
+                "Partial Matches",
+                category_counts["Partial Match"],
+            )
+
+        with col4:
+            st.metric(
+                "Low Matches",
+                category_counts["Low Match"],
+            )
+
+        chart_data = pd.DataFrame({
+            "Match Category": match_categories,
+            "Number of Analyses": [
+                category_counts[category]
+                for category in match_categories
+            ],
+        })
+
+        st.bar_chart(
+            chart_data,
+            x="Match Category",
+            y="Number of Analyses",
+        )
+
+        st.caption(
+            "This chart shows the distribution of all your saved "
+            "match analyses by category."
+        )
+
+        # MATCH SCORE DISTRIBUTION CHART
+        st.divider()
+        st.subheader("Match Score Distribution")
+
+        score_ranges = [
+            "0–19%",
+            "20–39%",
+            "40–59%",
+            "60–79%",
+            "80–100%",
+        ]
+
+        score_distribution = {
+            "0–19%": sum(
+                1 for score in scores if 0 <= score < 20
+            ),
+            "20–39%": sum(
+                1 for score in scores if 20 <= score < 40
+            ),
+            "40–59%": sum(
+                1 for score in scores if 40 <= score < 60
+            ),
+            "60–79%": sum(
+                1 for score in scores if 60 <= score < 80
+            ),
+            "80–100%": sum(
+                1 for score in scores if 80 <= score <= 100
+            ),
+        }
+
+        distribution_data = pd.DataFrame({
+            "Score Range": score_ranges,
+            "Number of Analyses": [
+                score_distribution[score_range]
+                for score_range in score_ranges
+            ],
+        })
+
+        st.bar_chart(
+            distribution_data,
+            x="Score Range",
+            y="Number of Analyses",
+        )
+
+        st.caption(
+            "This chart shows how all your saved match analyses "
+            "are distributed across match score ranges."
+        )
+
+        # MATCH SCORE INSIGHTS
+        st.divider()
+        st.subheader("Match Score Insights")
+
+        job_readiness_matches = sum(
+            1 for score in scores if score >= 60
+        )
+
+        low_matches = sum(
+            1 for score in scores if score < 40
+        )
+
+        success_rate = (
+            job_readiness_matches / total_analyses
+        ) * 100
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric(
+                "Job Readiness Matches",
+                job_readiness_matches,
+                help="Analyses with a match score of 60% or higher.",
+            )
+
+        with col2:
+            st.metric(
+                "Low Matches",
+                low_matches,
+                help="Analyses with a match score below 40%.",
+            )
+
+        with col3:
+            st.metric(
+                "Success Rate",
+                f"{success_rate:.1f}%",
+                help="Percentage of analyses scoring 60% or higher.",
+            )
+
+        st.caption(
+            "These insights are calculated using all your saved "
+            "analyses, regardless of the filters below."
+        )
+
+        st.divider()
+        st.subheader("Saved Analyses")
+
+        # SEARCH MATCH HISTORY
+        search_query = st.text_input(
+            "Search by Job Title or Company",
+            placeholder="Enter a job title or company name...",
+        ).strip().lower()
+
+        searched_history = [
+            result
+            for result in history
+            if (
+                search_query in (result["job_title"] or "").lower()
+                or search_query in (result["company"] or "").lower()
+            )
+        ]
+
+        # FILTER MATCH HISTORY BY CATEGORY
+        selected_category = st.selectbox(
+            "Filter by Match Category",
+            ["All Matches"] + match_categories,
+        )
+
+        filtered_history = [
+            result
+            for result in searched_history
+            if (
+                selected_category == "All Matches"
+                or get_match_label(result["match_score"]) == selected_category
+            )
+        ]
+
+        # FILTER MATCH HISTORY BY DATE
+        date_filter = st.selectbox(
+            "Filter by Analysis Date",
+            [
+                "All Dates",
+                "Last 7 Days",
+                "Last 30 Days",
+                "Last 90 Days",
+            ],
+        )
+
+        today = datetime.now().date()
+
+        date_ranges = {
+            "Last 7 Days": today - timedelta(days=7),
+            "Last 30 Days": today - timedelta(days=30),
+            "Last 90 Days": today - timedelta(days=90),
+        }
+
+        if date_filter != "All Dates":
+            cutoff_date = date_ranges[date_filter]
+
+            filtered_history = [
+                result
+                for result in filtered_history
+                if (
+                    parse_analysis_date(result["analysis_date"])
+                    is not None
+                    and parse_analysis_date(result["analysis_date"]) >= cutoff_date
+                    and parse_analysis_date(result["analysis_date"]) <= today
+                )
+            ]
+
+        # FILTER MATCH HISTORY BY MINIMUM MATCH SCORE
+        minimum_score = st.slider(
+            "Minimum Match Score",
+            min_value=0,
+            max_value=100,
+            value=0,
+            step=5,
+            format="%d%%",
+        )
+
+        filtered_history = [
+            result
+            for result in filtered_history
+            if result["match_score"] >= minimum_score
+        ]
+
+        st.caption(
+            f"Showing analyses with a match score of at least "
+            f"{minimum_score}%."
+        )
+
+        # SORT MATCH HISTORY
+        sort_option = st.selectbox(
+            "Sort Analyses By",
+            [
+                "Newest First",
+                "Oldest First",
+                "Highest Match Score",
+                "Lowest Match Score",
+            ],
+        )
+
+        if sort_option == "Newest First":
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["analysis_date"] or "",
+                reverse=True,
+            )
+
+        elif sort_option == "Oldest First":
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["analysis_date"] or "",
+            )
+
+        elif sort_option == "Highest Match Score":
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["match_score"],
+                reverse=True,
+            )
+
+        else:
+            sorted_history = sorted(
+                filtered_history,
+                key=lambda result: result["match_score"],
+            )
+
+        # EXPORT MATCH HISTORY TO CSV
+        if sorted_history:
+            csv_buffer = io.StringIO()
+
+            csv_writer = csv.writer(csv_buffer)
+
+            csv_writer.writerow([
+                "Job Title",
+                "Company",
+                "Analysis Date",
+                "Match Score",
+                "Match Category",
+                "Matched Skills",
+                "Missing Skills",
+            ])
+
+            for result in sorted_history:
+                csv_writer.writerow([
+                    result["job_title"],
+                    result["company"] or "Company not provided",
+                    result["analysis_date"],
+                    result["match_score"],
+                    get_match_label(result["match_score"]),
+                    ", ".join(result["matched_skills"] or []),
+                    ", ".join(result["missing_skills"] or []),
+                ])
+
+            st.download_button(
+                label="📥 Download Visible Results as CSV",
+                data=csv_buffer.getvalue(),
+                file_name="job_match_history.csv",
+                mime="text/csv",
+            )
+
+        # DISPLAY MATCH HISTORY
+        if sorted_history:
+            for result in sorted_history:
+                job_title = result["job_title"]
+                company = result["company"] or "Company not provided"
+                score = result["match_score"]
+                match_label = get_match_label(score)
+
+                with st.expander(
+                    f"{job_title} at {company} — {score:.1f}% Match"
+                ):
+                    st.write(
+                        f"**Analysis date:** {result['analysis_date']}"
+                    )
+
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        st.metric(
+                            "Match Score",
+                            f"{score:.1f}%",
+                        )
+
+                    with col2:
+                        st.metric(
+                            "Match Category",
+                            match_label,
+                        )
+
+                    st.progress(
+                        min(max(score / 100, 0.0), 1.0)
+                    )
+
+                    st.divider()
+
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        st.markdown("**Matched Skills**")
+
+                        if result["matched_skills"]:
+                            for skill in result["matched_skills"]:
+                                st.success(skill)
+                        else:
+                            st.info("No matching skills found.")
+
+                    with col2:
+                        st.markdown("**Missing Skills**")
+
+                        if result["missing_skills"]:
+                            for skill in result["missing_skills"]:
+                                st.warning(skill)
+                        else:
+                            st.success("No missing skills!")
+
+        else:
+            st.info(
+                "No saved analyses match your search and filter settings."
+            )
+
+        # CLEAR MATCH HISTORY
+        st.divider()
+        st.subheader("Manage Match History")
+
+        st.warning(
+            "Clearing match history permanently deletes all saved match "
+            "analyses. Your skills, saved jobs, and job requirements "
+            "will not be deleted."
+        )
+
+        if "confirm_clear_history" not in st.session_state:
+            st.session_state["confirm_clear_history"] = False
+
+        if not st.session_state["confirm_clear_history"]:
+            if st.button(
+                "🗑️ Clear Match History",
+                type="secondary",
+            ):
+                st.session_state["confirm_clear_history"] = True
+                st.rerun()
+
+        else:
+            st.error(
+                "Are you sure? This action cannot be undone."
+            )
+
+            confirm_col, cancel_col = st.columns(2)
+
+            with confirm_col:
+                if st.button(
+                    "Yes, Delete All Match History",
+                    type="primary",
+                ):
+                    try:
+                        deleted_count = delete_all_match_history()
+
+                        st.session_state["confirm_clear_history"] = False
+                        st.session_state.pop("comparison_result", None)
+
+                        st.success(
+                            f"Successfully deleted {deleted_count} "
+                            f"match history record(s)."
+                        )
+
+                        st.rerun()
+
+                    except Exception as error:
+                        st.error(
+                            f"Could not clear match history: {error}"
+                        )
+
+            with cancel_col:
+                if st.button("Cancel"):
+                    st.session_state["confirm_clear_history"] = False
+                    st.rerun()
+
+    else:
+        st.info(
+            "You haven't saved any match analyses yet. "
+            "Analyze a job to start building your history."
+        )
+
