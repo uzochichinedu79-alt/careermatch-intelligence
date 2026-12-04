@@ -21,6 +21,9 @@ from src.database import (
     save_match_result,
     get_match_history,
     delete_all_match_history,
+    add_job_application,
+    get_job_applications,
+    update_job_application,
 )
 
 from src.skills_extractor import extract_all_skills
@@ -62,6 +65,7 @@ page = st.sidebar.radio(
         "My Skills",
         "Analyze a Job",
         "Job Comparison",
+        "Application Tracker",
         "Match History",
     ],
 )
@@ -553,7 +557,6 @@ elif page == "Job Comparison":
             st.info("Select at least two jobs to see the comparison.")
 
         else:
-            # RETRIEVE RANKED COMPARISON DATA
             comparison_jobs = rank_jobs_for_comparison(selected_ids)
 
             if len(comparison_jobs) < 2:
@@ -994,576 +997,434 @@ elif page == "Job Comparison":
                             st.write("Match analysis: Not available")
 
 
-# MATCH HISTORY PAGE
-elif page == "Match History":
-    st.title("Match History")
+# APPLICATION TRACKER PAGE
+elif page == "Application Tracker":
+    st.title("📋 Application Tracker")
 
-    st.write("Review your previously saved job match analyses.")
+    st.write(
+        "Keep track of the jobs you want to apply for and the "
+        "applications you have already submitted."
+    )
+
+    application_statuses = [
+        "Wishlist",
+        "Applied",
+        "Assessment",
+        "Interview",
+        "Offer",
+        "Rejected",
+    ]
 
     st.divider()
 
-    history = get_match_history()
+    applications = get_job_applications()
+    all_jobs = get_all_jobs()
 
-    if history:
-        # CALCULATE HISTORY STATISTICS
-        scores = [
-            result["match_score"]
-            for result in history
-        ]
+    tracked_job_ids = {
+        application["job_id"]
+        for application in applications
+    }
 
-        total_analyses = len(history)
-        average_score = sum(scores) / total_analyses
-        highest_score = max(scores)
-        strong_matches = sum(
-            1 for score in scores if score >= 80
-        )
+    available_jobs = [
+        job for job in all_jobs
+        if job["id"] not in tracked_job_ids
+    ]
 
-        st.subheader("Your Matching Statistics")
+    st.subheader("Add a Job to Your Application Tracker")
 
-        col1, col2, col3, col4 = st.columns(4)
-
-        with col1:
-            st.metric(
-                "Total Analyses",
-                total_analyses,
-            )
-
-        with col2:
-            st.metric(
-                "Average Match Score",
-                f"{average_score:.1f}%",
-            )
-
-        with col3:
-            st.metric(
-                "Highest Match Score",
-                f"{highest_score:.1f}%",
-            )
-
-        with col4:
-            st.metric(
-                "Strong Matches",
-                strong_matches,
-            )
-
-        # MATCH CATEGORY SUMMARY DASHBOARD
-        st.divider()
-        st.subheader("Match Category Summary")
-
-        match_categories = [
-            "Strong Match",
-            "Good Match",
-            "Partial Match",
-            "Low Match",
-        ]
-
-        category_counts = {
-            category: sum(
-                1
-                for result in history
-                if get_match_label(result["match_score"]) == category
-            )
-            for category in match_categories
+    if available_jobs:
+        application_job_options = {
+            (
+                f"{job['job_title']} — "
+                f"{job['company'] or 'Company not provided'} "
+                f"(ID: {job['id']})"
+            ): job["id"]
+            for job in available_jobs
         }
 
-        col1, col2, col3, col4 = st.columns(4)
-
-        with col1:
-            st.metric(
-                "Strong Matches",
-                category_counts["Strong Match"],
+        with st.form("add_job_application_form"):
+            selected_application_job = st.selectbox(
+                "Select a saved job",
+                list(application_job_options.keys()),
             )
 
-        with col2:
-            st.metric(
-                "Good Matches",
-                category_counts["Good Match"],
+            application_url = st.text_input(
+                "Job Application URL",
+                placeholder="https://example.com/careers/job",
             )
 
-        with col3:
-            st.metric(
-                "Partial Matches",
-                category_counts["Partial Match"],
+            application_notes = st.text_area(
+                "Notes",
+                placeholder="Add deadlines, contact details, or other notes...",
             )
 
-        with col4:
-            st.metric(
-                "Low Matches",
-                category_counts["Low Match"],
+            add_application_submitted = st.form_submit_button(
+                "Add to Application Tracker"
             )
 
-        chart_data = pd.DataFrame({
-            "Match Category": match_categories,
-            "Number of Analyses": [
-                category_counts[category]
-                for category in match_categories
-            ],
-        })
+            if add_application_submitted:
+                selected_job_id = application_job_options[
+                    selected_application_job
+                ]
 
-        st.bar_chart(
-            chart_data,
-            x="Match Category",
-            y="Number of Analyses",
-        )
-
-        st.caption(
-            "This chart shows the distribution of all your saved "
-            "match analyses by category."
-        )
-
-        # MATCH SCORE DISTRIBUTION CHART
-        st.divider()
-        st.subheader("Match Score Distribution")
-
-        score_ranges = [
-            "0–19%",
-            "20–39%",
-            "40–59%",
-            "60–79%",
-            "80–100%",
-        ]
-
-        score_distribution = {
-            "0–19%": sum(
-                1 for score in scores if 0 <= score < 20
-            ),
-            "20–39%": sum(
-                1 for score in scores if 20 <= score < 40
-            ),
-            "40–59%": sum(
-                1 for score in scores if 40 <= score < 60
-            ),
-            "60–79%": sum(
-                1 for score in scores if 60 <= score < 80
-            ),
-            "80–100%": sum(
-                1 for score in scores if 80 <= score <= 100
-            ),
-        }
-
-        distribution_data = pd.DataFrame({
-            "Score Range": score_ranges,
-            "Number of Analyses": [
-                score_distribution[score_range]
-                for score_range in score_ranges
-            ],
-        })
-
-        st.bar_chart(
-            distribution_data,
-            x="Score Range",
-            y="Number of Analyses",
-        )
-
-        st.caption(
-            "This chart shows how all your saved match analyses "
-            "are distributed across match score ranges."
-        )
-
-        # MATCH SCORE INSIGHTS
-        st.divider()
-        st.subheader("Match Score Insights")
-
-        job_readiness_matches = sum(
-            1 for score in scores if score >= 60
-        )
-
-        low_matches = sum(
-            1 for score in scores if score < 40
-        )
-
-        success_rate = (
-            job_readiness_matches / total_analyses
-        ) * 100
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.metric(
-                "Job Readiness Matches",
-                job_readiness_matches,
-                help="Analyses with a match score of 60% or higher.",
-            )
-
-        with col2:
-            st.metric(
-                "Low Matches",
-                low_matches,
-                help="Analyses with a match score below 40%.",
-            )
-
-        with col3:
-            st.metric(
-                "Success Rate",
-                f"{success_rate:.1f}%",
-                help="Percentage of analyses scoring 60% or higher.",
-            )
-
-        st.caption(
-            "These insights are calculated using all your saved "
-            "analyses, regardless of the filters below."
-        )
-
-        st.divider()
-        st.subheader("Saved Analyses")
-
-        # SEARCH MATCH HISTORY
-        search_query = st.text_input(
-            "Search by Job Title or Company",
-            placeholder="Enter a job title or company name...",
-        ).strip().lower()
-
-        searched_history = [
-            result
-            for result in history
-            if (
-                search_query in (result["job_title"] or "").lower()
-                or search_query in (result["company"] or "").lower()
-            )
-        ]
-
-        # FILTER MATCH HISTORY BY CATEGORY
-        selected_category = st.selectbox(
-            "Filter by Match Category",
-            ["All Matches"] + match_categories,
-        )
-
-        filtered_history = [
-            result
-            for result in searched_history
-            if (
-                selected_category == "All Matches"
-                or get_match_label(result["match_score"]) == selected_category
-            )
-        ]
-
-        # FILTER MATCH HISTORY BY DATE
-        date_filter = st.selectbox(
-            "Filter by Analysis Date",
-            [
-                "All Dates",
-                "Last 7 Days",
-                "Last 30 Days",
-                "Last 90 Days",
-            ],
-        )
-
-        today = datetime.now().date()
-
-        date_ranges = {
-            "Last 7 Days": today - timedelta(days=7),
-            "Last 30 Days": today - timedelta(days=30),
-            "Last 90 Days": today - timedelta(days=90),
-        }
-
-        if date_filter != "All Dates":
-            cutoff_date = date_ranges[date_filter]
-
-            filtered_history = [
-                result
-                for result in filtered_history
-                if (
-                    parse_analysis_date(result["analysis_date"])
-                    is not None
-                    and parse_analysis_date(result["analysis_date"]) >= cutoff_date
-                    and parse_analysis_date(result["analysis_date"]) <= today
+                application_id = add_job_application(
+                    job_id=selected_job_id,
+                    status="Wishlist",
+                    job_url=application_url.strip(),
+                    notes=application_notes.strip(),
                 )
-            ]
 
-        # FILTER MATCH HISTORY BY MINIMUM MATCH SCORE
-        minimum_score = st.slider(
-            "Minimum Match Score",
-            min_value=0,
-            max_value=100,
-            value=0,
-            step=5,
-            format="%d%%",
-        )
-
-        filtered_history = [
-            result
-            for result in filtered_history
-            if result["match_score"] >= minimum_score
-        ]
-
-        st.caption(
-            f"Showing analyses with a match score of at least "
-            f"{minimum_score}%."
-        )
-
-        # SORT MATCH HISTORY
-        sort_option = st.selectbox(
-            "Sort Analyses By",
-            [
-                "Newest First",
-                "Oldest First",
-                "Highest Match Score",
-                "Lowest Match Score",
-            ],
-        )
-
-        if sort_option == "Newest First":
-            sorted_history = sorted(
-                filtered_history,
-                key=lambda result: result["analysis_date"] or "",
-                reverse=True,
-            )
-
-        elif sort_option == "Oldest First":
-            sorted_history = sorted(
-                filtered_history,
-                key=lambda result: result["analysis_date"] or "",
-            )
-
-        elif sort_option == "Highest Match Score":
-            sorted_history = sorted(
-                filtered_history,
-                key=lambda result: result["match_score"],
-                reverse=True,
-            )
-
-        else:
-            sorted_history = sorted(
-                filtered_history,
-                key=lambda result: result["match_score"],
-            )
-
-        # EXPORT MATCH HISTORY TO CSV
-        if sorted_history:
-            csv_buffer = io.StringIO()
-
-            csv_writer = csv.writer(csv_buffer)
-
-            csv_writer.writerow([
-                "Job Title",
-                "Company",
-                "Analysis Date",
-                "Match Score",
-                "Match Category",
-                "Matched Skills",
-                "Missing Skills",
-            ])
-
-            for result in sorted_history:
-                csv_writer.writerow([
-                    result["job_title"],
-                    result["company"] or "Company not provided",
-                    result["analysis_date"],
-                    result["match_score"],
-                    get_match_label(result["match_score"]),
-                    ", ".join(result["matched_skills"] or []),
-                    ", ".join(result["missing_skills"] or []),
-                ])
-
-            st.download_button(
-                label="📥 Download Visible Results as CSV",
-                data=csv_buffer.getvalue(),
-                file_name="job_match_history.csv",
-                mime="text/csv",
-            )
-
-        # DISPLAY MATCH HISTORY
-        if sorted_history:
-            for result in sorted_history:
-                job_title = result["job_title"]
-                company = result["company"] or "Company not provided"
-                score = result["match_score"]
-                match_label = get_match_label(score)
-
-                with st.expander(
-                    f"{job_title} at {company} — {score:.1f}% Match"
-                ):
-                    st.write(
-                        f"**Analysis date:** {result['analysis_date']}"
-                    )
-
-                    col1, col2 = st.columns(2)
-
-                    with col1:
-                        st.metric(
-                            "Match Score",
-                            f"{score:.1f}%",
-                        )
-
-                    with col2:
-                        st.metric(
-                            "Match Category",
-                            match_label,
-                        )
-
-                    st.progress(
-                        min(max(score / 100, 0.0), 1.0)
-                    )
-
-                    st.divider()
-
-                    col1, col2 = st.columns(2)
-
-                    with col1:
-                        st.markdown("**Matched Skills**")
-
-                        if result["matched_skills"]:
-                            for skill in result["matched_skills"]:
-                                st.success(skill)
-                        else:
-                            st.info("No matching skills found.")
-
-                    with col2:
-                        st.markdown("**Missing Skills**")
-
-                        if result["missing_skills"]:
-                            for skill in result["missing_skills"]:
-                                st.warning(skill)
-                        else:
-                            st.success("No missing skills!")
-
-        else:
-            st.info(
-                "No saved analyses match your search and filter settings."
-            )
-
-        # CLEAR MATCH HISTORY
-        st.divider()
-        st.subheader("Manage Match History")
-
-        st.warning(
-            "Clearing match history permanently deletes all saved match "
-            "analyses. Your skills, saved jobs, and job requirements "
-            "will not be deleted."
-        )
-
-        if "confirm_clear_history" not in st.session_state:
-            st.session_state["confirm_clear_history"] = False
-
-        if not st.session_state["confirm_clear_history"]:
-            if st.button(
-                "🗑️ Clear Match History",
-                type="secondary",
-            ):
-                st.session_state["confirm_clear_history"] = True
-                st.rerun()
-
-        else:
-            st.error(
-                "Are you sure? This action cannot be undone."
-            )
-
-            confirm_col, cancel_col = st.columns(2)
-
-            with confirm_col:
-                if st.button(
-                    "Yes, Delete All Match History",
-                    type="primary",
-                ):
-                    try:
-                        deleted_count = delete_all_match_history()
-
-                        st.session_state["confirm_clear_history"] = False
-                        st.session_state.pop("comparison_result", None)
-
-                        st.success(
-                            f"Successfully deleted {deleted_count} "
-                            f"match history record(s)."
-                        )
-
-                        st.rerun()
-
-                    except Exception as error:
-                        st.error(
-                            f"Could not clear match history: {error}"
-                        )
-
-            with cancel_col:
-                if st.button("Cancel"):
-                    st.session_state["confirm_clear_history"] = False
-                    st.rerun()
-
-    else:
-        st.info(
-            "You haven't saved any match analyses yet. "
-            "Analyze a job to start building your history."
-        )
-
-                    )
-
-                st.divider()
-                st.subheader("Missing Skills Comparison")
-
-                missing_skill_union = sorted({
-                    skill
-                    for job in comparison_jobs
-                    if job["latest_match"]
-                    for skill in job["latest_match"]["missing_skills"]
-                })
-
-                if missing_skill_union:
-                    missing_data = {
-                        "Skill": missing_skill_union
-                    }
-
-                    for job in comparison_jobs:
-                        job_name = (
-                            f"{job['job_title']} "
-                            f"({job['company'] or 'No company'})"
-                        )
-
-                        job_missing = (
-                            {
-                                skill.lower()
-                                for skill in job["latest_match"]["missing_skills"]
-                            }
-                            if job["latest_match"]
-                            else set()
-                        )
-
-                        missing_data[job_name] = [
-                            "Missing"
-                            if skill.lower() in job_missing
-                            else "—"
-                            for skill in missing_skill_union
-                        ]
-
-                    st.dataframe(
-                        pd.DataFrame(missing_data),
-                        use_container_width=True,
-                        hide_index=True,
-                    )
-
-                else:
+                if application_id:
                     st.success(
-                        "No missing skills recorded for these jobs."
+                        "Job added to your Application Tracker!"
+                    )
+                    st.rerun()
+                else:
+                    st.error(
+                        "Could not add this job. It may already be "
+                        "in your Application Tracker."
                     )
 
-                st.divider()
-                st.subheader("Comparison Summary")
+    else:
+        if all_jobs:
+            st.info(
+                "All your saved jobs are already in the Application Tracker."
+            )
+        else:
+            st.info(
+                "You haven't saved any jobs yet. Add jobs under "
+                "Analyze a Job before tracking them here."
+            )
 
-                summary_columns = st.columns(len(comparison_jobs))
+    st.divider()
+    st.subheader("Your Application Tracker Dashboard")
 
-                for column, job in zip(
-                    summary_columns,
-                    comparison_jobs,
+    applications = get_job_applications()
+
+    if applications:
+        total_applications = len(applications)
+
+        # COUNT APPLICATIONS BY STATUS
+        status_counts = {
+            status: sum(
+                1 for application in applications
+                if application["status"] == status
+            )
+            for status in application_statuses
+        }
+
+        wishlist_count = status_counts["Wishlist"]
+        applied_count = status_counts["Applied"]
+        assessment_count = status_counts["Assessment"]
+        interview_count = status_counts["Interview"]
+        offer_count = status_counts["Offer"]
+        rejected_count = status_counts["Rejected"]
+
+        submitted_count = (
+            total_applications - wishlist_count
+        )
+
+        interview_and_offer_count = (
+            interview_count + offer_count
+        )
+
+        # CONVERSION STATISTICS
+        application_rate = (
+            submitted_count / total_applications * 100
+            if total_applications > 0
+            else 0
+        )
+
+        interview_rate = (
+            interview_and_offer_count / submitted_count * 100
+            if submitted_count > 0
+            else 0
+        )
+
+        offer_rate = (
+            offer_count / submitted_count * 100
+            if submitted_count > 0
+            else 0
+        )
+
+        st.markdown("**Overall Tracking Statistics**")
+
+        summary_col1, summary_col2, summary_col3, summary_col4 = st.columns(4)
+
+        with summary_col1:
+            st.metric(
+                "Total Tracked Jobs",
+                total_applications,
+            )
+
+        with summary_col2:
+            st.metric(
+                "Applications Submitted",
+                submitted_count,
+            )
+
+        with summary_col3:
+            st.metric(
+                "Interview Progress",
+                interview_and_offer_count,
+            )
+
+        with summary_col4:
+            st.metric(
+                "Offers Received",
+                offer_count,
+            )
+
+        st.divider()
+        st.markdown("**Application Status Breakdown**")
+
+        status_columns = st.columns(3)
+
+        for index, status in enumerate(application_statuses):
+            with status_columns[index % 3]:
+                st.metric(
+                    status,
+                    status_counts[status],
+                )
+
+        # APPLICATION STATUS CHART
+        st.divider()
+        st.subheader("Application Status Distribution")
+
+        status_chart_data = pd.DataFrame({
+            "Status": application_statuses,
+            "Number of Jobs": [
+                status_counts[status]
+                for status in application_statuses
+            ],
+        })
+
+        st.bar_chart(
+            status_chart_data,
+            x="Status",
+            y="Number of Jobs",
+        )
+
+        # APPLICATION CONVERSION INSIGHTS
+        st.divider()
+        st.subheader("Application Conversion Insights")
+
+        conversion_col1, conversion_col2, conversion_col3 = st.columns(3)
+
+        with conversion_col1:
+            st.metric(
+                "Application Rate",
+                f"{application_rate:.1f}%",
+                help=(
+                    "Percentage of tracked jobs that have moved beyond "
+                    "Wishlist status."
+                ),
+            )
+
+        with conversion_col2:
+            st.metric(
+                "Interview Rate",
+                f"{interview_rate:.1f}%",
+                help=(
+                    "Percentage of submitted applications that reached "
+                    "Interview or Offer status."
+                ),
+            )
+
+        with conversion_col3:
+            st.metric(
+                "Offer Rate",
+                f"{offer_rate:.1f}%",
+                help=(
+                    "Percentage of submitted applications that reached "
+                    "Offer status."
+                ),
+            )
+
+        st.caption(
+            "Application Rate = submitted applications ÷ all tracked jobs. "
+            "Interview Rate = interviews and offers ÷ submitted applications. "
+            "Offer Rate = offers ÷ submitted applications. "
+            "These are based on each job's current status."
+        )
+
+        # EXPORT ALL TRACKED APPLICATIONS
+        st.divider()
+        st.subheader("Export Application Tracker")
+
+        csv_buffer = io.StringIO()
+        csv_writer = csv.writer(csv_buffer)
+
+        csv_writer.writerow([
+            "Job Title",
+            "Company",
+            "Status",
+            "Date Added",
+            "Application Date",
+            "Job URL",
+            "Notes",
+            "Last Updated",
+        ])
+
+        for application in applications:
+            csv_writer.writerow([
+                application["job_title"],
+                application["company"] or "Company not provided",
+                application["status"],
+                application["date_added"],
+                application.get("application_date") or "",
+                application.get("job_url") or "",
+                application.get("notes") or "",
+                application["last_updated"],
+            ])
+
+        st.download_button(
+            label="📥 Download All Tracked Applications as CSV",
+            data=csv_buffer.getvalue(),
+            file_name="application_tracker.csv",
+            mime="text/csv",
+        )
+
+        st.divider()
+        st.subheader("Your Tracked Applications")
+
+        selected_status_filter = st.selectbox(
+            "Filter Applications by Status",
+            ["All Statuses"] + application_statuses,
+        )
+
+        filtered_applications = [
+            application for application in applications
+            if (
+                selected_status_filter == "All Statuses"
+                or application["status"] == selected_status_filter
+            )
+        ]
+
+        st.caption(
+            f"Showing {len(filtered_applications)} of "
+            f"{total_applications} tracked application(s)."
+        )
+
+        if filtered_applications:
+            for application in filtered_applications:
+                job_title = application["job_title"]
+                company = application["company"] or "Company not provided"
+                status = application["status"]
+
+                with st.expander(
+                    f"{job_title} at {company} — {status}"
                 ):
-                    with column:
-                        st.markdown(f"**{job['job_title']}**")
+                    st.write(f"**Current Status:** {status}")
 
+                    st.write(
+                        f"**Date Added:** {application['date_added']}"
+                    )
+
+                    if application.get("application_date"):
                         st.write(
-                            f"Required skills: {len(job['requirements'])}"
+                            f"**Application Date:** "
+                            f"{application['application_date']}"
                         )
 
-                        if job["latest_match"]:
-                            latest_match = job["latest_match"]
+                    if application.get("job_url"):
+                        st.write(
+                            f"**Job URL:** {application['job_url']}"
+                        )
 
-                            st.write(
-                                "Matched skills: "
-                                f"{len(latest_match['matched_skills'])}"
+                    if application.get("notes"):
+                        st.write(
+                            f"**Notes:** {application['notes']}"
+                        )
+
+                    st.caption(
+                        f"Last updated: {application['last_updated']}"
+                    )
+
+                    st.divider()
+                    st.markdown("**Update Application Details**")
+
+                    current_status = application["status"]
+
+                    status_index = (
+                        application_statuses.index(current_status)
+                        if current_status in application_statuses
+                        else 0
+                    )
+
+                    with st.form(
+                        f"update_application_{application['id']}"
+                    ):
+                        updated_status = st.selectbox(
+                            "Application Status",
+                            application_statuses,
+                            index=status_index,
+                        )
+
+                        updated_application_date = st.text_input(
+                            "Application Date (YYYY-MM-DD)",
+                            value=application.get("application_date") or "",
+                            placeholder="2026-12-04",
+                        )
+
+                        updated_url = st.text_input(
+                            "Job Application URL",
+                            value=application.get("job_url") or "",
+                        )
+
+                        updated_notes = st.text_area(
+                            "Notes",
+                            value=application.get("notes") or "",
+                        )
+
+                        update_submitted = st.form_submit_button(
+                            "Save Application Changes"
+                        )
+
+                        if update_submitted:
+                            date_value = updated_application_date.strip()
+
+                            if date_value:
+                                try:
+                                    datetime.strptime(
+                                        date_value,
+                                        "%Y-%m-%d",
+                                    )
+                                except ValueError:
+                                    st.error(
+                                        "Enter the application date "
+                                        "in YYYY-MM-DD format."
+                                    )
+                                    st.stop()
+
+                            success = update_job_application(
+                                application_id=application["id"],
+                                status=updated_status,
+                                application_date=date_value or None,
+                                job_url=updated_url.strip(),
+                                notes=updated_notes.strip(),
                             )
 
-                            st.write(
-                                "Missing skills: "
-                                f"{len(latest_match['missing_skills'])}"
-                            )
-                        else:
-                            st.write("Match analysis: Not available")
+                            if success:
+                                st.success(
+                                    "Application details updated successfully!"
+                                )
+                                st.rerun()
+                            else:
+                                st.error(
+                                    "Could not update this application."
+                                )
+
+        else:
+            st.info(
+                "No applications match the selected status filter."
+            )
+
+    else:
+        st.info(
+            "Your Application Tracker is empty. Add one of your saved "
+            "jobs above to get started."
+        )
 
 
 # MATCH HISTORY PAGE
@@ -1577,7 +1438,6 @@ elif page == "Match History":
     history = get_match_history()
 
     if history:
-        # CALCULATE HISTORY STATISTICS
         scores = [
             result["match_score"]
             for result in history
@@ -1595,10 +1455,7 @@ elif page == "Match History":
         col1, col2, col3, col4 = st.columns(4)
 
         with col1:
-            st.metric(
-                "Total Analyses",
-                total_analyses,
-            )
+            st.metric("Total Analyses", total_analyses)
 
         with col2:
             st.metric(
@@ -1613,10 +1470,7 @@ elif page == "Match History":
             )
 
         with col4:
-            st.metric(
-                "Strong Matches",
-                strong_matches,
-            )
+            st.metric("Strong Matches", strong_matches)
 
         # MATCH CATEGORY SUMMARY DASHBOARD
         st.divider()
@@ -1832,8 +1686,7 @@ elif page == "Match History":
             cutoff_date = date_ranges[date_filter]
 
             filtered_history = [
-                result
-                for result in filtered_history
+                result for result in filtered_history
                 if (
                     parse_analysis_date(result["analysis_date"])
                     is not None
@@ -1853,8 +1706,7 @@ elif page == "Match History":
         )
 
         filtered_history = [
-            result
-            for result in filtered_history
+            result for result in filtered_history
             if result["match_score"] >= minimum_score
         ]
 
@@ -1903,7 +1755,6 @@ elif page == "Match History":
         # EXPORT MATCH HISTORY TO CSV
         if sorted_history:
             csv_buffer = io.StringIO()
-
             csv_writer = csv.writer(csv_buffer)
 
             csv_writer.writerow([
@@ -2055,4 +1906,3 @@ elif page == "Match History":
             "You haven't saved any match analyses yet. "
             "Analyze a job to start building your history."
         )
-
