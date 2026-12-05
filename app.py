@@ -35,7 +35,10 @@ from src.database import (
 from src.skills_extractor import extract_all_skills
 from src.recommendations import generate_full_report, get_match_label
 from src.application_filters import organize_applications
-
+from src.application_analytics import (
+    build_monthly_application_trend,
+    build_application_outcome_summary,
+)
 st.set_page_config(
     page_title="CareerMatch Intelligence",
     page_icon="🎯",
@@ -996,7 +999,95 @@ elif page == "Application Tracker":
         )
 
         st.divider()
-        st.subheader("Application Conversion Insights")
+        st.subheader("Applications Submitted Over Time")
+
+        monthly_trend = build_monthly_application_trend(applications)
+
+        if not monthly_trend.empty:
+            st.line_chart(
+                monthly_trend,
+                x="Month",
+                y="Applications",
+            )
+
+            total_dated_applications = int(
+                monthly_trend["Applications"].sum()
+            )
+            st.caption(
+                f"Showing {total_dated_applications} applications "
+                f"across {len(monthly_trend)} month(s), based on "
+                "their recorded application dates."
+            )
+        else:
+            st.info(
+                "No valid application dates are available yet. "
+                "Add application dates to your tracked jobs to see "
+                "your monthly application trend."
+            )
+
+                # APPLICATION OUTCOME ANALYTICS
+        st.divider()
+        st.subheader("Application Outcome Analytics")
+
+        outcome_summary = build_application_outcome_summary(applications)
+
+        outcome_col1, outcome_col2, outcome_col3, outcome_col4 = st.columns(4)
+
+        with outcome_col1:
+            st.metric(
+                "Interview Rate",
+                f"{outcome_summary['interview_rate']:.1f}%",
+            )
+
+        with outcome_col2:
+            st.metric(
+                "Offer Rate",
+                f"{outcome_summary['offer_rate']:.1f}%",
+            )
+
+        with outcome_col3:
+            st.metric(
+                "Rejection Rate",
+                f"{outcome_summary['rejection_rate']:.1f}%",
+            )
+
+        with outcome_col4:
+            st.metric(
+                "Awaiting Decision",
+                outcome_summary["awaiting_decision"],
+            )
+
+        st.divider()
+        st.markdown("**Outcome Summary**")
+
+        outcome_detail_col1, outcome_detail_col2, outcome_detail_col3 = (
+            st.columns(3)
+        )
+
+        with outcome_detail_col1:
+            st.metric(
+                "Submitted Applications",
+                outcome_summary["submitted"],
+            )
+
+        with outcome_detail_col2:
+            st.metric(
+                "Interviews and Offers",
+                outcome_summary["interviews_and_offers"],
+            )
+
+        with outcome_detail_col3:
+            st.metric(
+                "Rejected Applications",
+                outcome_summary["rejected"],
+            )
+
+        st.caption(
+            "Interview Rate = applications reaching the interview or offer "
+            "stage ÷ submitted applications. Offer Rate = offers ÷ submitted "
+            "applications. Rejection Rate = rejected applications ÷ "
+            "submitted applications. Wishlist jobs are excluded."
+        )
         conversion_col1, conversion_col2, conversion_col3 = st.columns(3)
 
         with conversion_col1:
