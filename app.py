@@ -1,3 +1,4 @@
+
 import streamlit as st
 import csv
 import io
@@ -33,9 +34,10 @@ from src.database import (
 
 from src.skills_extractor import extract_all_skills
 from src.recommendations import generate_full_report, get_match_label
+from src.application_filters import organize_applications
 
 st.set_page_config(
-    page_title="Explainable Job Match Analyzer",
+    page_title="CareerMatch Intelligence",
     page_icon="🎯",
     layout="wide",
 )
@@ -72,7 +74,8 @@ def parse_deadline_date(date_value):
         return None
 
 
-st.sidebar.title("Navigation")
+st.sidebar.title("🎯 CareerMatch Intelligence")
+st.sidebar.caption("Your job matching and application management workspace")
 
 page = st.sidebar.radio(
     "Go to",
@@ -89,34 +92,51 @@ page = st.sidebar.radio(
 
 # HOME PAGE
 if page == "Home":
-    st.title("🎯 Explainable Job Match Analyzer")
-    st.subheader("Find out how well your skills match a job.")
+    st.title("🎯 CareerMatch Intelligence")
+    st.subheader(
+        "Explainable Job Matching & Career Application Management Platform"
+    )
     st.write(
         """
-        Analyze job descriptions, identify your matching skills,
-        discover skill gaps, and get recommendations to improve
-        your employability.
+        Make more informed career decisions with a platform that helps you
+        evaluate job opportunities against your skills and experience.
+
+        Analyze job descriptions, identify matching skills, uncover skill
+        gaps, compare opportunities, and manage your job applications
+        throughout the recruitment process.
         """
     )
     st.divider()
-    st.header("How it works")
+    st.header("Platform Features")
 
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        st.subheader("1. Your Skills")
-        st.write("Build and manage your personal skills profile.")
+        st.subheader("1. Skills Profile")
+        st.write(
+            "Build and manage your personal skills profile, "
+            "including your proficiency levels."
+        )
 
     with col2:
-        st.subheader("2. Job Analysis")
-        st.write("Paste a job description to identify required skills.")
+        st.subheader("2. Explainable Job Matching")
+        st.write(
+            "Analyze job descriptions, identify required skills, "
+            "and understand your match results."
+        )
 
     with col3:
-        st.subheader("3. Match Results")
-        st.write("View your match score, skill gaps, and recommendations.")
+        st.subheader("3. Career Management")
+        st.write(
+            "Compare opportunities, track applications, "
+            "monitor deadlines, and review your progress."
+        )
 
     st.divider()
-    st.info("Get started by building your personal skills profile.")
+    st.info(
+        "Get started by building your personal skills profile "
+        "under My Skills."
+    )
 
 
 # MY SKILLS PAGE
@@ -1219,35 +1239,75 @@ elif page == "Application Tracker":
             mime="text/csv",
         )
 
+        # SEARCH, FILTER AND SORT APPLICATIONS
         st.divider()
         st.subheader("Your Tracked Applications")
+        st.write(
+            "Search and organize your applications using the controls below."
+        )
 
-        filter_col1, filter_col2 = st.columns(2)
+        application_search = st.text_input(
+            "Search Applications",
+            placeholder="Search by job title, company, or notes...",
+            key="application_tracker_search",
+        )
+
+        filter_col1, filter_col2, filter_col3 = st.columns(3)
+
         with filter_col1:
             selected_status_filter = st.selectbox(
-                "Filter Applications by Status",
+                "Filter by Status",
                 ["All Statuses"] + application_statuses,
-            )
-        with filter_col2:
-            selected_priority_filter = st.selectbox(
-                "Filter Applications by Priority",
-                ["All Priorities", "High", "Medium", "Low"],
+                key="application_tracker_status_filter",
             )
 
-        filtered_applications = [
-            application for application in applications
-            if (
-                (
-                    selected_status_filter == "All Statuses"
-                    or application["status"] == selected_status_filter
-                )
-                and (
-                    selected_priority_filter == "All Priorities"
-                    or (application.get("priority") or "Medium")
-                    == selected_priority_filter
-                )
+        with filter_col2:
+            selected_priority_filter = st.selectbox(
+                "Filter by Priority",
+                ["All Priorities", "High", "Medium", "Low"],
+                key="application_tracker_priority_filter",
             )
-        ]
+
+        with filter_col3:
+            selected_deadline_filter = st.selectbox(
+                "Filter by Deadline",
+                [
+                    "All Deadlines",
+                    "No Deadline",
+                    "Overdue",
+                    "Due Today",
+                    "Due Within 7 Days",
+                    "Due Later",
+                ],
+                key="application_tracker_deadline_filter",
+            )
+
+        sort_col1, sort_col2 = st.columns(2)
+
+        with sort_col1:
+            selected_sort_option = st.selectbox(
+                "Sort Applications By",
+                ["Date Added", "Application Date", "Deadline"],
+                key="application_tracker_sort_by",
+            )
+
+        with sort_col2:
+            selected_sort_order = st.selectbox(
+                "Sort Order",
+                ["Newest First", "Oldest First"],
+                key="application_tracker_sort_order",
+            )
+
+        filtered_applications = organize_applications(
+            applications,
+            search_term=application_search,
+            status_filter=selected_status_filter,
+            priority_filter=selected_priority_filter,
+            deadline_filter=selected_deadline_filter,
+            sort_by=selected_sort_option,
+            descending=(selected_sort_order == "Newest First"),
+        )
+
         st.caption(
             f"Showing {len(filtered_applications)} of "
             f"{total_applications} tracked application(s)."
@@ -1532,7 +1592,7 @@ elif page == "Application Tracker":
                             "to start recording this application's timeline."
                         )
         else:
-            st.info("No applications match the selected filters.")
+            st.info("No applications match your search and filter settings.")
     else:
         st.info(
             "Your Application Tracker is empty. Add one of your saved "
